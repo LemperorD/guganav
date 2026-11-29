@@ -32,32 +32,25 @@ namespace guga_decision_common {
 
   }  // namespace geometry
 
-  std::vector<const SemanticRegion*> SemanticMap::near(double x, double y,
-                                                       double radius) const {
-    std::vector<const SemanticRegion*> hits;
-    if (valid_ && geometry::regionDistance(region_, x, y) <= radius) {
-      hits.push_back(&region_);
-    }
-    return hits;
-  }
-
   std::optional<Trigger> SemanticMap::next_morph_trigger(
       const std::vector<Waypoint2D>& path, double lookahead) const {
-    if (!valid_ || path.size() < 2 || lookahead <= 0.0)
+    if (path.size() < 2 || lookahead <= 0.0) {
       return std::nullopt;
+    }
 
     double travelled = 0.0;
     for (std::size_t i = 1; i < path.size(); ++i) {
       const auto& from = path[i - 1];
       const auto& to = path[i];
       const double segment = std::hypot(to.x - from.x, to.y - from.y);
-      const int steps = std::max(
-          1, static_cast<int>(std::ceil(segment / SAMPLE_STEP)));
+      const int steps =
+          std::max(1, static_cast<int>(std::ceil(segment / SAMPLE_STEP)));
       for (int k = 0; k <= steps; ++k) {
         const double ratio = static_cast<double>(k) / steps;
         const double arc = travelled + segment * ratio;
-        if (arc > lookahead)
+        if (arc > lookahead) {
           return std::nullopt;
+        }
         const double x = from.x + (to.x - from.x) * ratio;
         const double y = from.y + (to.y - from.y) * ratio;
         if (geometry::regionDistance(region_, x, y) <= 0.0) {

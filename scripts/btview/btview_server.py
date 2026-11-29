@@ -254,11 +254,12 @@ class RosBridge:
     事件循环不会被阻塞，也不需要在两处各自 spin。
     """
 
-    def __init__(self, target_node):
+    def __init__(self, target_node, tunnel_topic="semantic_map/tunnelmode"):
         import rclpy
         from diagnostic_msgs.msg import DiagnosticArray
         from rclpy.node import Node
         from rcl_interfaces.srv import GetParameters, SetParameters
+        from std_msgs.msg import UInt8
 
         self._rclpy = rclpy
         self._target = target_node
@@ -274,6 +275,14 @@ class RosBridge:
         self._blackboard = None
         self._node_status_seq = 0
         self._node_status = None
+        # 语义地图节点发布的隧道状态。它不是行为树黑板的一部分，
+        # 但放在同一张表里显示最省事，所以单独订阅、合并进 read_blackboard。
+        self._tunnel_mode = None
+        # 用 Volatile 订阅：发布端是不是 Transient Local 都能兼容。
+        # 隧道状态 2 Hz 周期发布，错过一帧 0.5 秒后就补上。
+        self.tunnel_mode_sub = self.node.create_subscription(
+            UInt8, tunnel_topic, self._on_tunnel_mode, 10
+        )
         self.blackboard_sub = self.node.create_subscription(
             DiagnosticArray, "/btview/blackboard", self._on_blackboard, 10
         )
@@ -284,6 +293,10 @@ class RosBridge:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._spin, daemon=True)
         self._thread.start()
+
+    def _on_tunnel_mode(self, message):
+        with self._blackboard_lock:
+            self._tunnel_mode = int(message.data)
 
     def _on_blackboard(self, message):
         values = {}
@@ -376,29 +389,38 @@ class RosBridge:
         """返回按固定顺序排列的黑板变量；还没收到快照时返回 None。"""
         with self._blackboard_lock:
             raw = dict(self._blackboard) if self._blackboard is not None else None
-        if raw is None:
+            tunnel_mode = self._tunnel_mode
+        if raw is None and tunnel_mode is None:
             return None
 
         items = []
         known = set()
-        for name, kind, desc in BLACKBOARD_FIELDS:
-            if name not in raw:
-                continue
-            known.add(name)
+        if raw is not None:
+            for name, kind, desc in BLACKBOARD_FIELDS:
+                if name not in raw:
+                    continue
+                known.add(name)
+                items.append({
+                    "name": name,
+                    "kind": kind,
+                    "desc": desc,
+                    "value": _shown_blackboard_value(kind, raw[name]),
+                })
+            for name, value in raw.items():
+                if name in known:
+                    continue
+                items.append({
+                    "name": name,
+                    "kind": "string",
+                    "desc": name,
+                    "value": value,
+                })
+        if tunnel_mode is not None:
             items.append({
-                "name": name,
-                "kind": kind,
-                "desc": desc,
-                "value": _shown_blackboard_value(kind, raw[name]),
-            })
-        for name, value in raw.items():
-            if name in known:
-                continue
-            items.append({
-                "name": name,
-                "kind": "string",
-                "desc": name,
-                "value": value,
+                "name": "tunnel_mode",
+                "kind": "number",
+                "desc": "隧道状态（0=前方无隧道，1=前方有隧道）",
+                "value": str(tunnel_mode),
             })
         return items
 
@@ -425,7 +447,7 @@ class RosBridge:
 
 class BtViewServer:
     def __init__(self, log_path, html_path, source_node, poll_interval=0.1,
-                 history=10):
+                 history=10, tunnel_topic="semantic_map/tunnelmode"):
         self.tailer = BtLogTailer(log_path)
         self.html_path = html_path
         self.poll_interval = poll_interval
@@ -438,7 +460,7 @@ class BtViewServer:
         # 的 tick，界面上会一直空着，直到下一个 tick 边界。留一份补发给新连接。
         self.recent = deque(maxlen=history)
         try:
-            self.source = RosBridge(source_node)
+            self.source = RosBridge(source_node, tunnel_topic)
         except Exception as exc:
             print(f"黑板/参数桥接未启用: {exc}", file=sys.stderr)
             self.source = None
@@ -587,12 +609,15 @@ def main():
     parser.add_argument("--source", default="/fake_msg_source", help="假数据源节点名")
     parser.add_argument("--html", default=os.path.join(here, "btview.html"))
     parser.add_argument("--interval", type=float, default=0.1, help="轮询间隔（秒）")
+    parser.add_argument("--tunnel-topic", default="semantic_map/tunnelmode",
+                        help="隧道状态话题（UInt8），仿真时带上命名空间")
     args = parser.parse_args()
 
     if not os.path.exists(args.html):
         raise SystemExit(f"前端页面不存在：{args.html}")
 
-    server = BtViewServer(args.log, args.html, args.source, args.interval)
+    server = BtViewServer(args.log, args.html, args.source, args.interval,
+                          tunnel_topic=args.tunnel_topic)
 
     app = web.Application()
     app.router.add_get("/", server.index)

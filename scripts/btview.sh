@@ -73,8 +73,10 @@ if [[ "$SIMULATION" -eq 1 ]]; then
   fi
   NAV_NAMESPACE="/$SIM_NAMESPACE"
   SOURCE_NODE="$FAKE_REF_NAMESPACE/fake_msg_source"
+  TUNNEL_TOPIC="$NAV_NAMESPACE/semantic_map/tunnelmode"
 else
   SOURCE_NODE="/fake_msg_source"
+  TUNNEL_TOPIC="semantic_map/tunnelmode"
 fi
 # ROS 2 按字面量推断参数类型：写 2 会被当成整数，与声明为 double 的
 # tick_rate_hz 冲突，抛 InvalidParameterTypeException。这里补上小数位。
@@ -218,7 +220,8 @@ start_checked "决策节点" "$LOG_DIR/decision.log" \
 
 echo "启动 Web UI（端口 $PORT）…"
 start_checked "Web UI" "$LOG_DIR/server.log" \
-  python3 "$SERVER_PY" --log "$BTLOG" --port "$PORT" --source "$SOURCE_NODE"
+  python3 "$SERVER_PY" --log "$BTLOG" --port "$PORT" --source "$SOURCE_NODE" \
+  --tunnel-topic "$TUNNEL_TOPIC"
 
 # 等页面能访问了再开浏览器，免得打开是空白的
 for _ in $(seq 1 30); do
@@ -237,6 +240,7 @@ echo "  决策日志  : $LOG_DIR/decision.log"
 echo "  服务日志  : $LOG_DIR/server.log"
 if [[ "$SIMULATION" -eq 1 ]]; then
   echo "  仿真命名空间: $NAV_NAMESPACE"
+  echo "  隧道状态话题: $TUNNEL_TOPIC"
   echo "  假裁判调参: scripts/tune_fake_source.sh menu $SOURCE_NODE"
 else
   echo "  假裁判调参: scripts/tune_fake_source.sh"

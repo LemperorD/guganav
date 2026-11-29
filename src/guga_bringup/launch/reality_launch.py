@@ -382,7 +382,7 @@ def generate_launch_description():
             )
         ),
         condition=IfCondition(use_semantic_map),
-        launch_arguments={"tunnel_yaml": tunnel_yaml}.items(),
+        launch_arguments={"tunnel_yaml": tunnel_yaml, "namespace": namespace}.items(),
     )
 
     ld = LaunchDescription()

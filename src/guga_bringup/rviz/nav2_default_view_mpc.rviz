@@ -527,7 +527,7 @@ Visualization Manager:
         Filter size: 10
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /semantic_map/semantic_map
+        Value: /red_standard_robot1/semantic_map/semantic_map
       Value: true
   Enabled: true
   Global Options:

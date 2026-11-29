@@ -76,6 +76,7 @@ def _launch_node(context, *args, **kwargs):
             package="guga_decision_common",
             executable="semantic_map_server",
             name="semantic_map",
+            namespace=LaunchConfiguration("namespace"),
             parameters=[parameters],
             output="screen",
         )
@@ -88,6 +89,11 @@ def generate_launch_description():
         "map", "simulation", "rmul_2027_tunnel.yaml",
     )
     return LaunchDescription([
+        DeclareLaunchArgument(
+            "namespace",
+            default_value="",
+            description="节点命名空间，需与规划的 /plan 话题一致",
+        ),
         DeclareLaunchArgument(
             "tunnel_yaml",
             default_value=default_yaml,
