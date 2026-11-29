@@ -38,6 +38,7 @@ namespace sentry_comm {
 
     void onCmdVel(const geometry_msgs::msg::Twist::SharedPtr message);
     void onPitchMode(const std_msgs::msg::UInt8::SharedPtr message);
+    void onTunnelMode(const std_msgs::msg::UInt8::SharedPtr message);
     void onOdometry(const nav_msgs::msg::Odometry::SharedPtr message);
     void assembleAndSubmit();
     void logWriterHealth();
@@ -59,6 +60,8 @@ namespace sentry_comm {
     bool has_command_{};
     std::chrono::steady_clock::time_point last_command_time_{};
     std::uint8_t pitch_mode_{};
+    // 语义地图节点给出的隧道状态：1 表示前方有隧道，需要变形。
+    std::uint8_t tunnel_mode_{};
 
     Vector3 position_{};
     Vector3 body_velocity_{};
@@ -71,6 +74,8 @@ namespace sentry_comm {
         cmd_vel_subscription_;
     rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr
         pitch_mode_subscription_;
+    rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr
+        tunnel_mode_subscription_;
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr
         odometry_subscription_;
     rclcpp::TimerBase::SharedPtr assembly_timer_;
