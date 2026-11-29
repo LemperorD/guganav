@@ -77,8 +77,7 @@ point_lio:
         max_z: 0.6 # registered_scan 在 odom 系中的最高 Z
 
     pcd_save:
-      # launch 默认用 pcd_save:=True 覆盖此项（导航/建图均保存）；
-      # 仅在绕过 bringup 直接运行 point_lio 时使用这里的值。
+      # 是否保存 Point-LIO 累积点云由本项决定；命令行显式传入 pcd_save:=True/False 时优先覆盖。
       pcd_save_en: False
       interval:
         -1 # how many LiDAR frames saved in each pcd file;
@@ -127,7 +126,7 @@ terrain_analysis:
     maxGroundLift: 0.3
     minBlockPointNum: 10
     minObstacleHeight: 0.1 # 障碍输出下界(距局部地面)：地面带死区，吸收地面高度估计误差，实车取 4cm。清除用的返回的雷达射线不受此下界约束
-    ceilingClearance: 0.2 # 障碍输出上界，也是唯一上界(距局部地面)：按车体高度+100mm 设定（车高520mm→0.62）。配合 minObstacleHeight 组成输出带 minObstacleHeight<=h<该值；原 vehicleHeight 截断已删除，换车只需改这一个值
+    ceilingClearance: 0.15 # 障碍输出上界，也是唯一上界(距局部地面)：按车体高度+100mm 设定（车高520mm→0.62）。配合 minObstacleHeight 组成输出带 minObstacleHeight<=h<该值；原 vehicleHeight 截断已删除，换车只需改这一个值
     minRelZ: -1.5 # min_rel_z 以及 max_rel_z 限制了有效点云点的Z值范围，用于对天花板和地板进行处理
     groundFloorZ: -0.2 # 地面候选的绝对高度地板(odom z)：低于此值的点不参与地面估计，也是该阶段唯一的候选筛选。须贴近实际地面z：odom原点与base_footprint重合（实测 odom→base_footprint 为单位变换），平地地面z≈0，故取地面下方约0.2m。注意 lidar_z 是雷达高度(平地+0.230)，不是本值的基准；下坡时地面会低于该地板而被排除，坡面需重设
     maxRelZ: 0.5
@@ -408,6 +407,8 @@ local_costmap:
 
       resolution: 0.05
 
+      robot_radius: 0.36 # 新车实测车体半径 356mm + 4mm 裕量（各控制器 profile 统一继承）
+
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
@@ -487,7 +488,7 @@ behavior_server:
     exit_clearance: 0.1
     # 起点本身就压在 254 里时，允许穿过这么厚的真障碍把车拉出来
     lethal_traverse_distance: 0.5
-    footprint_radius: 0.4
+    footprint_radius: 0.36 # 对齐仿真硬边界：robot_radius 0.36
     # 执行中重选方向的周期，以及"新方向与当前方向夹角小于该值就不换"的迟滞（20°）
     rescan_period: 0.2
     angle_hysteresis: 0.3490658503988659
@@ -531,7 +532,7 @@ global_costmap:
 
       global_frame: map
 
-      robot_radius: 0.367
+      robot_radius: 0.36 # 新车实测车体半径 356mm + 4mm 裕量（与 local 保持一致）
 
       resolution: 0.05
 

@@ -8,8 +8,6 @@ local_costmap:
 
       height: 5
 
-      robot_radius: 0.25
-
       obstacle_layer:
         plugin: "pb_nav2_costmap_2d::ObstacleLayerLocal"
         enabled: true
@@ -54,8 +52,8 @@ local_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         enabled: true
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.7
+        cost_scaling_factor: 8.0
+        inflation_radius: 0.36
         num_threads: 4
 
 smoother_server:
@@ -218,8 +216,8 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         enabled: true
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.7
+        cost_scaling_factor: 10.0
+        inflation_radius: 0.36
         num_threads: 4
 
 # ── 底盘模式：pid 的 costmap 仍用旋转的 base_footprint，不能自旋 ──

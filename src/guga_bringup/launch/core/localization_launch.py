@@ -6,6 +6,7 @@ from launch.actions import (
     DeclareLaunchArgument,
     EmitEvent,
     GroupAction,
+    OpaqueFunction,
     RegisterEventHandler,
     SetEnvironmentVariable,
 )
@@ -98,8 +99,11 @@ def generate_launch_description():
 
     declare_pcd_save_cmd = DeclareLaunchArgument(
         "pcd_save",
-        default_value="True",
-        description="Save accumulated scans to point_lio/PCD on shutdown in navigation mode",
+        default_value="",
+        description=(
+            "Override point_lio pcd_save.pcd_save_en when non-empty (True/False); "
+            "empty uses the value in base.yaml"
+        ),
     )
 
     declare_pcd_save_path_cmd = DeclareLaunchArgument(
@@ -174,53 +178,64 @@ def generate_launch_description():
         "log_level", default_value="info", description="log level"
     )
 
-    start_point_lio_node = LifecycleNode(
-        package="point_lio",
-        executable="pointlio_mapping",
-        name="point_lio",
-        namespace="",
-        output="screen",
-        respawn=use_respawn,
-        respawn_delay=2.0,
-        parameters=[
+    def _build_point_lio_actions(context):
+        point_lio_params = [
             configured_params,
             {"prior_pcd.prior_pcd_map_path": prior_pcd_file},
-            {"pcd_save.pcd_save_en": ParameterValue(pcd_save, value_type=bool)},
             {"pcd_save.path": pcd_save_path},
             {"pcd_save.require_lost": ParameterValue(pcd_save_require_lost, value_type=bool)},
             {"pcd_save.trigger_topic": pcd_save_trigger_topic},
-        ],
-        arguments=["--ros-args", "--log-level", log_level],
-    )
+        ]
+        pcd_save_val = pcd_save.perform(context).strip()
+        if pcd_save_val:
+            point_lio_params.append(
+                {"pcd_save.pcd_save_en": ParameterValue(pcd_save_val, value_type=bool)}
+            )
 
-    configure_point_lio = RegisterEventHandler(
-        OnProcessStart(
-            target_action=start_point_lio_node,
-            on_start=[
-                EmitEvent(
-                    event=ChangeState(
-                        lifecycle_node_matcher=matches_action(start_point_lio_node),
-                        transition_id=Transition.TRANSITION_CONFIGURE,
-                    )
-                )
-            ],
+        start_point_lio_node = LifecycleNode(
+            package="point_lio",
+            executable="pointlio_mapping",
+            name="point_lio",
+            namespace="",
+            output="screen",
+            respawn=use_respawn,
+            respawn_delay=2.0,
+            parameters=point_lio_params,
+            arguments=["--ros-args", "--log-level", log_level],
         )
-    )
 
-    activate_point_lio = RegisterEventHandler(
-        OnStateTransition(
-            target_lifecycle_node=start_point_lio_node,
-            goal_state="inactive",
-            entities=[
-                EmitEvent(
-                    event=ChangeState(
-                        lifecycle_node_matcher=matches_action(start_point_lio_node),
-                        transition_id=Transition.TRANSITION_ACTIVATE,
+        configure_point_lio = RegisterEventHandler(
+            OnProcessStart(
+                target_action=start_point_lio_node,
+                on_start=[
+                    EmitEvent(
+                        event=ChangeState(
+                            lifecycle_node_matcher=matches_action(start_point_lio_node),
+                            transition_id=Transition.TRANSITION_CONFIGURE,
+                        )
                     )
-                )
-            ],
+                ],
+            )
         )
-    )
+
+        activate_point_lio = RegisterEventHandler(
+            OnStateTransition(
+                target_lifecycle_node=start_point_lio_node,
+                goal_state="inactive",
+                entities=[
+                    EmitEvent(
+                        event=ChangeState(
+                            lifecycle_node_matcher=matches_action(start_point_lio_node),
+                            transition_id=Transition.TRANSITION_ACTIVATE,
+                        )
+                    )
+                ],
+            )
+        )
+
+        return [configure_point_lio, activate_point_lio, start_point_lio_node]
+
+    point_lio_actions = OpaqueFunction(function=_build_point_lio_actions)
 
     load_nodes = GroupAction(
         condition=IfCondition(PythonExpression(["not ", use_composition])),
@@ -385,9 +400,7 @@ def generate_launch_description():
     ld.add_action(declare_log_level_cmd)
 
     # Add the actions to launch all of the localiztion nodes
-    ld.add_action(configure_point_lio)
-    ld.add_action(activate_point_lio)
-    ld.add_action(start_point_lio_node)
+    ld.add_action(point_lio_actions)
     ld.add_action(load_nodes)
     ld.add_action(load_composable_nodes)
     ld.add_action(start_relocalization_watchdog)

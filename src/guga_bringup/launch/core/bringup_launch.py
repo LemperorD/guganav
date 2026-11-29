@@ -170,8 +170,11 @@ def generate_launch_description():
 
     declare_pcd_save_cmd = DeclareLaunchArgument(
         "pcd_save",
-        default_value="True",
-        description="Save accumulated scans to point_lio/PCD on shutdown",
+        default_value="",
+        description=(
+            "Override point_lio pcd_save.pcd_save_en when non-empty (True/False); "
+            "empty uses the value in base.yaml"
+        ),
     )
 
     declare_pcd_save_path_cmd = DeclareLaunchArgument(

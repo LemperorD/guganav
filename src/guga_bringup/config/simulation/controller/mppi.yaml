@@ -8,8 +8,6 @@ local_costmap:
 
       height: 10
 
-      robot_radius: 0.367
-
       obstacle_layer:
         plugin: "pb_nav2_costmap_2d::ObstacleLayerLocal"
         enabled: true
@@ -57,11 +55,8 @@ local_costmap:
         plugin: "nav2_costmap_2d::InflationLayer"
         enabled: true
         cost_scaling_factor: 8.0
-        # 原为 0.40，只比 inscribed 半径(0.367) 大 3 cm，带内代价高达 197～253：
-        # 机器人一进膨胀区就等同于被判碰撞，没有可行轨迹可用而停住。取 0.60 后，
-        # 0.367～0.60 之间是有梯度的软代价区
-        # （253 × exp(-8.0 × (d - 0.367))：0.45 m 处约 132，0.60 m 处约 40）。
-        inflation_radius: 0.60
+        # 与仿真 robot_radius（0.36，见 base.yaml）一致，不在硬边界外额外扩软膨胀带，方便通过窄通道。
+        inflation_radius: 0.36
         num_threads: 4
 
 behavior_server:
@@ -209,8 +204,8 @@ controller_server:
         collision_cost: 10000.0
         collision_margin_distance: 0.15
         near_goal_distance: 0.5
-        inflation_radius: 0.40 # (only in Humble) 与 local costmap 同步收紧
-        cost_scaling_factor: 10.0 # (only in Humble)
+        inflation_radius: 0.36 # (only in Humble) 与 local costmap 膨胀层同步
+        cost_scaling_factor: 8.0 # (only in Humble) 与 local costmap 膨胀层同步
       CostCritic:
         enabled: true
         cost_power: 1
@@ -323,7 +318,7 @@ global_costmap:
         plugin: "nav2_costmap_2d::InflationLayer"
         enabled: true
         cost_scaling_factor: 10.0
-        inflation_radius: 0.55
+        inflation_radius: 0.36
         num_threads: 4
 
 # ── 启动即小陀螺（导航启动时的底盘模式与自旋速度）──

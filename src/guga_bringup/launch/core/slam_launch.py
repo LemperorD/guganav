@@ -2,7 +2,12 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, EmitEvent, RegisterEventHandler
+from launch.actions import (
+    DeclareLaunchArgument,
+    EmitEvent,
+    OpaqueFunction,
+    RegisterEventHandler,
+)
 from launch.event_handlers import OnProcessStart
 from launch.events import matches_action
 from launch.substitutions import LaunchConfiguration, PythonExpression
@@ -82,8 +87,11 @@ def generate_launch_description():
 
     declare_pcd_save_cmd = DeclareLaunchArgument(
         "pcd_save",
-        default_value="True",
-        description="Save accumulated scans to point_lio/PCD on shutdown in mapping mode",
+        default_value="",
+        description=(
+            "Override point_lio pcd_save.pcd_save_en when non-empty (True/False); "
+            "empty uses the value in base.yaml"
+        ),
     )
 
     declare_pcd_save_path_cmd = DeclareLaunchArgument(
@@ -160,56 +168,67 @@ def generate_launch_description():
         ],
     )
 
-    start_point_lio_node = LifecycleNode(
-        package="point_lio",
-        executable="pointlio_mapping",
-        name="point_lio",
-        namespace="",
-        output="screen",
-        respawn=use_respawn,
-        respawn_delay=2.0,
-        parameters=[
+    def _build_point_lio_actions(context):
+        point_lio_params = [
             configured_params,
             {"prior_pcd.enable": False},
-            {"pcd_save.pcd_save_en": ParameterValue(pcd_save, value_type=bool)},
             {"pcd_save.path": ParameterValue(pcd_save_path, value_type=str)},
             # 建图模式没有 small_gicp, gicp_state 永远不会进入 SUSPECT/LOST。
             # 若沿用 base.yaml 里的 state_topic, 点云不会累积, 退出时也不写盘,
             # 所以这里显式关掉状态门控, 让 active() 恒为真。
             {"pcd_save.state_topic": ""},
             {"pcd_save.require_lost": False},
-        ],
-        arguments=["--ros-args", "--log-level", log_level],
-    )
+        ]
+        pcd_save_val = pcd_save.perform(context).strip()
+        if pcd_save_val:
+            point_lio_params.append(
+                {"pcd_save.pcd_save_en": ParameterValue(pcd_save_val, value_type=bool)}
+            )
 
-    configure_point_lio = RegisterEventHandler(
-        OnProcessStart(
-            target_action=start_point_lio_node,
-            on_start=[
-                EmitEvent(
-                    event=ChangeState(
-                        lifecycle_node_matcher=matches_action(start_point_lio_node),
-                        transition_id=Transition.TRANSITION_CONFIGURE,
-                    )
-                )
-            ],
+        start_point_lio_node = LifecycleNode(
+            package="point_lio",
+            executable="pointlio_mapping",
+            name="point_lio",
+            namespace="",
+            output="screen",
+            respawn=use_respawn,
+            respawn_delay=2.0,
+            parameters=point_lio_params,
+            arguments=["--ros-args", "--log-level", log_level],
         )
-    )
 
-    activate_point_lio = RegisterEventHandler(
-        OnStateTransition(
-            target_lifecycle_node=start_point_lio_node,
-            goal_state="inactive",
-            entities=[
-                EmitEvent(
-                    event=ChangeState(
-                        lifecycle_node_matcher=matches_action(start_point_lio_node),
-                        transition_id=Transition.TRANSITION_ACTIVATE,
+        configure_point_lio = RegisterEventHandler(
+            OnProcessStart(
+                target_action=start_point_lio_node,
+                on_start=[
+                    EmitEvent(
+                        event=ChangeState(
+                            lifecycle_node_matcher=matches_action(start_point_lio_node),
+                            transition_id=Transition.TRANSITION_CONFIGURE,
+                        )
                     )
-                )
-            ],
+                ],
+            )
         )
-    )
+
+        activate_point_lio = RegisterEventHandler(
+            OnStateTransition(
+                target_lifecycle_node=start_point_lio_node,
+                goal_state="inactive",
+                entities=[
+                    EmitEvent(
+                        event=ChangeState(
+                            lifecycle_node_matcher=matches_action(start_point_lio_node),
+                            transition_id=Transition.TRANSITION_ACTIVATE,
+                        )
+                    )
+                ],
+            )
+        )
+
+        return [configure_point_lio, activate_point_lio, start_point_lio_node]
+
+    point_lio_actions = OpaqueFunction(function=_build_point_lio_actions)
 
     start_static_transform_node = Node(
         package="tf2_ros",
@@ -255,9 +274,7 @@ def generate_launch_description():
 
     ld.add_action(start_pointcloud_to_laserscan_node)
     ld.add_action(start_sync_slam_toolbox_node)
-    ld.add_action(configure_point_lio)
-    ld.add_action(activate_point_lio)
-    ld.add_action(start_point_lio_node)
+    ld.add_action(point_lio_actions)
     ld.add_action(start_static_transform_node)
 
     return ld

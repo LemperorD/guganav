@@ -117,8 +117,8 @@ local_costmap:
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.7
+        cost_scaling_factor: 8.0
+        inflation_radius: 0.39
 
 global_costmap:
   global_costmap:
@@ -169,8 +169,8 @@ global_costmap:
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.55
+        cost_scaling_factor: 10.0
+        inflation_radius: 0.39
 
 # The yaml_filename does not need to be specified since it going to be set by defaults in launch.
 # If you'd rather set it in the yaml, remove the default "map" value in the tb3_simulation_launch.py
@@ -253,7 +253,7 @@ behavior_server:
     exit_clearance: 0.1
     # 起点本身就压在 254 里时，允许穿过这么厚的真障碍把车拉出来
     lethal_traverse_distance: 0.5
-    footprint_radius: 0.4
+    footprint_radius: 0.39 # 对齐实车硬边界：robot_radius 0.36 + footprint_padding 0.03
     # 执行中重选方向的周期，以及"新方向与当前方向夹角小于该值就不换"的迟滞（20°）
     rescan_period: 0.2
     angle_hysteresis: 0.3490658503988659

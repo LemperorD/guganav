@@ -117,8 +117,7 @@ point_lio:
         max_z: 1.0 # registered_scan 在 odom 系中的最高 Z
 
     pcd_save:
-      # launch 默认用 pcd_save:=True 覆盖此项（导航/建图均保存）；
-      # 仅在绕过 bringup 直接运行 point_lio 时使用这里的值。
+      # 是否保存 Point-LIO 累积点云由本项决定；命令行显式传入 pcd_save:=True/False 时优先覆盖。
       pcd_save_en: False
       interval:
         -1 # how many LiDAR frames saved in each pcd file;
@@ -477,17 +476,17 @@ local_costmap:
 
       resolution: 0.05
 
-      # 用 robot_radius 而不是显式 16 边形：两者几何完全一致（makeFootprintFromRadius(0.367)
+      # 用 robot_radius 而不是显式 16 边形：两者几何完全一致（makeFootprintFromRadius(0.36)
       # 就是取 16 等分点），但只有 radius 形态下 use_radius_ == true，可以与
       # CostCritic.consider_footprint: false 自洽（controller/mppi.yaml），不会打
       # "Inconsistent configuration in collision checking" 的 WARN。
       # consider_footprint: false 的语义 = 中心点不得进入内切环（253 视为碰撞），
       # 已按仿真验证过的那套对齐：仿真里几乎不会卡在内切区域。
-      # footprint_padding 0.03 是给实车定位误差留的余量，会把硬边界从 0.367 推到
-      # ≈0.397（内切/外接同值，圆在任意 yaw 下都成立，mppi 启动即小陀螺也没问题）。
+      # footprint_padding 0.03 是给实车定位误差留的余量，会把硬边界从 0.36 推到
+      # 0.39（内切/外接同值，圆在任意 yaw 下都成立，mppi 启动即小陀螺也没问题）。
       footprint_padding: 0.03
 
-      robot_radius: 0.365 # 实测车体半径 364mm + 约 3mm 裕量（未含上面的 padding）
+      robot_radius: 0.36 # 新车实测车体半径 356mm + 4mm 裕量（未含上面的 padding）
 
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
@@ -509,10 +508,10 @@ global_costmap:
       resolution: 0.05
 
       # 与 local 保持一致：同样的 robot_radius + 同样的 footprint_padding，否则全局
-      # 规划器以为车更小而给出贴障碍的路径，局部却按 0.397 禁入内切环 → 两侧打架。
-      robot_radius: 0.367 # 实测车体半径 364mm + 约 3mm 裕量（未含下面的 padding）
+      # 规划器以为车更小而给出贴障碍的路径，局部却按 0.39 禁入内切环 → 两侧打架。
+      robot_radius: 0.36 # 新车实测车体半径 356mm + 4mm 裕量（未含下面的 padding）
 
-      footprint_padding: 0.03 # 与 local 相同，给定位误差留余量（硬边界 → ≈0.397）
+      footprint_padding: 0.03 # 与 local 相同，给定位误差留余量（硬边界 → 0.39）
 
       track_unknown_space: true
 
