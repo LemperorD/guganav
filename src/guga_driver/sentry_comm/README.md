@@ -93,11 +93,14 @@ writer.update([](s2c::serial_comm::NavWrite& write) {
 | `cmd_vel` 的 `linear.x` | `displacement_target_velocity_x` | 米每秒 |
 | `cmd_vel` 的 `linear.y` | `displacement_target_velocity_y` | 米每秒 |
 | `cmd_vel` 的 `angular.z` | `displacement_target_velocity_yaw` | 弧度每秒 |
-| `/decision/pitch_mode` | `deform_control` | 位，当前直接搬字节值 |
+| `/decision/pitch_mode` | `deform_control` | 位，决策树的兜底指令 |
+| `/semantic_map/tunnelmode` | `deform_control` | 位，语义节点给出的隧道状态；与上一行按位或 |
 | `odometry` 的位姿 | `nav_to_vision.current_position` 与 `orientation_quaternion` | 米、四元数 |
 | `odometry` 的速度 | `nav_to_vision.current_velocity` | 米每秒，按姿态转到 odom 系 |
 
-节点每 20 毫秒组装一份完整的 `NavWrite` 并提交，写入线程按 100 Hz 重发。超过 `command_timeout_sec`（默认 0.5 秒）没有新的 `cmd_vel`，平移与 yaw 速度清零，`deform_control` 保留。`nav_to_vision` 的预测点与建议大 yaw 暂时保持 0，等视觉侧确认需要哪些字段再补。
+节点每 20 毫秒组装一份完整的 `NavWrite` 并提交，写入线程按 100 Hz 重发。超过 `command_timeout_sec`（默认 0.5 秒）没有新的 `cmd_vel`，平移与 yaw 速度清零，`deform_control` 保留。
+
+`deform_control` 取 `/decision/pitch_mode` 与 `/semantic_map/tunnelmode` 的按位或：决策树保留人工或规则兜底，语义节点让机器人看到隧道就自己变形，两者互不覆盖。两个话题都可以用参数 `pitch_mode_topic`、`tunnel_mode_topic` 改。`nav_to_vision` 的预测点与建议大 yaw 暂时保持 0，等视觉侧确认需要哪些字段再补。
 
 ```bash
 ros2 launch sentry_comm nav_command.launch.py

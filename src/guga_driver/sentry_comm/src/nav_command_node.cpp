@@ -30,6 +30,8 @@ namespace sentry_comm {
         "odometry_topic", "odometry");
     const std::string pitch_mode_topic = declare_parameter<std::string>(
         "pitch_mode_topic", "/decision/pitch_mode");
+    const std::string tunnel_mode_topic = declare_parameter<std::string>(
+        "tunnel_mode_topic", "/semantic_map/tunnelmode");
 
     if (!std::isfinite(command_timeout_sec_) || command_timeout_sec_ <= 0.0) {
       throw std::invalid_argument("command_timeout_sec 必须为有限正值");
@@ -50,6 +52,11 @@ namespace sentry_comm {
         [this](const std_msgs::msg::UInt8::SharedPtr message) {
           onPitchMode(message);
         });
+    tunnel_mode_subscription_ = create_subscription<std_msgs::msg::UInt8>(
+        tunnel_mode_topic, rclcpp::QoS(10),
+        [this](const std_msgs::msg::UInt8::SharedPtr message) {
+          onTunnelMode(message);
+        });
     odometry_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
         odometry_topic, rclcpp::QoS(10),
         [this](const nav_msgs::msg::Odometry::SharedPtr message) {
@@ -64,9 +71,10 @@ namespace sentry_comm {
 
     writer_->start();
 
-    RCLCPP_INFO(get_logger(), "写入共享内存 %s（%.0f Hz），订阅 %s、%s、%s",
+    RCLCPP_INFO(get_logger(), "写入共享内存 %s（%.0f Hz），订阅 %s、%s、%s、%s",
                 shm_name_.c_str(), write_rate_hz_, cmd_vel_topic.c_str(),
-                odometry_topic.c_str(), pitch_mode_topic.c_str());
+                odometry_topic.c_str(), pitch_mode_topic.c_str(),
+                tunnel_mode_topic.c_str());
   }
 
   NavCommandNode::~NavCommandNode() {
@@ -91,6 +99,12 @@ namespace sentry_comm {
     pitch_mode_ = message->data;
   }
 
+  void NavCommandNode::onTunnelMode(
+      const std_msgs::msg::UInt8::SharedPtr message) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    tunnel_mode_ = message->data;
+  }
+
   void NavCommandNode::onOdometry(
       const nav_msgs::msg::Odometry::SharedPtr message) {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -111,7 +125,9 @@ namespace sentry_comm {
     s2c::serial_comm::NavWrite write{};
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
-      write.serial.deform_chassis.deform_control = pitch_mode_;
+      // 决策树的过洞指令与语义节点的隧道状态取按位或：任一置位就变形。
+      // 这样决策树保留人工/规则兜底，机器人看到隧道也能自己趴下。
+      write.serial.deform_chassis.deform_control = tunnel_mode_;
 
       const auto now = std::chrono::steady_clock::now();
       const bool is_fresh = has_command_
