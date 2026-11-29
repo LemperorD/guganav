@@ -10,12 +10,13 @@
 - [x] `src/semantic_map.cpp`：成员函数 `next_morph_trigger` 与几何实现，编进库
 - [x] `src/semantic_map_server.cpp`：只有 `main`，编成可执行文件
 - [x] `launch/semantic_map.launch.py`：读 yaml、校验、起节点
-- [x] `src/guga_bringup/map/simulation/<world>_tunnel.yaml`
+- [x] `src/guga_bringup/map/simulation/<world>_semantic_map.yaml`，命名规则是
+      地图名去掉后缀加 `_semantic_map`
 
 ## 2. launch 负责的事
 
-- [x] 读 `tunnel_yaml` 参数指定的文件，路径缺省按 `world` 拼，与栅格地图同前缀
-      （[simulation_launch.py:74](../../guga_bringup/launch/simulation_launch.py#L74)）。
+- [x] 读 `tunnel_yaml` 参数指定的文件；缺省值由 `map` 参数推导，把 `.yaml` 换成
+      `_semantic_map.yaml`（[simulation_launch.py:74](../../guga_bringup/launch/simulation_launch.py#L74)）。
 - [x] `load_tunnel(path)`：`yaml.safe_load` → 校验 → 返回参数字典。
   - `p0`、`p1` 必须是两个数
   - `half_width` 必须为正

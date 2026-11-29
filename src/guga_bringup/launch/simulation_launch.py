@@ -221,17 +221,17 @@ def generate_launch_description():
     declare_use_semantic_map_cmd = DeclareLaunchArgument(
         "use_semantic_map",
         default_value="True",
-        description="是否启动语义地图节点；需要 world 对应的 <world>_tunnel.yaml",
+        description="是否启动语义地图节点；没有对应语义文件时自动跳过",
     )
 
     declare_tunnel_yaml_cmd = DeclareLaunchArgument(
         "tunnel_yaml",
-        default_value=[
-            TextSubstitution(text=os.path.join(bringup_dir, "map", "simulation", "")),
-            world,
-            TextSubstitution(text="_tunnel.yaml"),
-        ],
-        description="隧道 yaml 文件路径",
+        default_value=PythonExpression([
+            "'",
+            map_yaml_file,
+            "'.replace('.yaml', '_semantic_map.yaml')",
+        ]),
+        description="语义地图文件路径；缺省由 map 参数推导（<地图去后缀>_semantic_map.yaml）",
     )
 
     declare_show_prior_pcd_cmd = DeclareLaunchArgument(

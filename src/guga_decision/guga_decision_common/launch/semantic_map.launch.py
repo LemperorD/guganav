@@ -7,6 +7,7 @@
 
 import math
 import os
+import sys
 
 import yaml
 
@@ -36,10 +37,16 @@ def _require_point(value, name: str, path: str):
     ]
 
 
-def load_tunnel(path: str) -> dict:
-    """读 yaml 并校验，返回可直接作为 ROS 参数使用的字典。"""
+def load_tunnel(path: str):
+    """读 yaml 并校验，返回可直接作为 ROS 参数使用的字典。
+
+    文件不存在时返回 None：换到没有隧道的地图是正常情况，不该让整个
+    launch 崩掉。文件存在但内容非法才抛错。
+    """
     if not os.path.isfile(path):
-        _fail(f"找不到隧道文件: {path}")
+        print(f"[semantic_map] 找不到隧道文件 {path}，跳过语义节点",
+              file=sys.stderr)
+        return None
 
     with open(path, "r", encoding="utf-8") as stream:
         data = yaml.safe_load(stream)
@@ -71,6 +78,8 @@ def load_tunnel(path: str) -> dict:
 def _launch_node(context, *args, **kwargs):
     path = LaunchConfiguration("tunnel_yaml").perform(context)
     parameters = load_tunnel(path)
+    if parameters is None:
+        return []
     return [
         Node(
             package="guga_decision_common",
@@ -86,7 +95,7 @@ def _launch_node(context, *args, **kwargs):
 def generate_launch_description():
     default_yaml = os.path.join(
         get_package_share_directory("guga_bringup"),
-        "map", "simulation", "rmul_2027_tunnel.yaml",
+        "map", "simulation", "rmul_2027_semantic_map.yaml",
     )
     return LaunchDescription([
         DeclareLaunchArgument(
