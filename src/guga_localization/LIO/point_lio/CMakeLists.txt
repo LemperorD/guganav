@@ -128,6 +128,17 @@ if(BUILD_TESTING)
     pcl_ros
     pcl_conversions
   )
+
+  ament_add_gtest(test_preprocess_self_filter_box
+    test/test_preprocess_self_filter_box.cpp)
+  target_link_libraries(test_preprocess_self_filter_box
+    point_lio_core ${PCL_LIBRARIES})
+  ament_target_dependencies(test_preprocess_self_filter_box
+    rclcpp
+    pcl_ros
+    pcl_conversions
+    livox_ros_driver2
+  )
 endif()
 
 # Install the executable

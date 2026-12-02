@@ -140,8 +140,9 @@ LIO, 雷达-惯性里程计, 接受雷达与IMU的数据, 通过构造流形卡�
 | `mapping.satu_acc`             | double | 3.0    | 加速度饱和阈值                                           |
 | `mapping.satu_gyro`            | double | 35.0   | 角速度饱和阈值                                           |
 | `mapping.acc_norm`             | double | 1.0    | 加速度单位：1.0 表示以 g 为单位，9.81 表示以 m/s² 为单位 |
-| `mapping.imu_acc_spike_thresh` | double | 0.0    | 比力模长低于 g 减该值时判为坏点，0 关闭                  |
-| `mapping.imu_acc_spike_max`    | double | 0.0    | 比力模长上限，超过则丢弃，0 关闭                         |
+| `mapping.imu_acc_spike_thresh`        | double | 0.0    | 比力模长低于 g 减该值时始终屏蔽加速度通道（保留陀螺更新），防止弹跳失重泵入负 v_z，0 关闭 |
+| `mapping.imu_acc_spike_max`           | double | 0.0    | 比力模长常规上限，超过时进入高加速度毛刺门控（保留陀螺更新），0 关闭                        |
+| `mapping.imu_acc_spike_confirm_count` | int    | 2      | 连续高加速度确认帧数：>=2 滤单帧尖峰并放行连续物理大加速度，<=0 超上限即屏蔽加速度          |
 | `mapping.gravity`              | vector | 空     | 重力方向，用于重力对齐                                   |
 | `mapping.gravity_init`         | vector | 空     | 首帧 IMU 系下的先验重力                                  |
 | `mapping.lidar_meas_cov`       | double | 0.1    | 雷达点面量测的观测噪声                                   |

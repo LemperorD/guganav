@@ -47,9 +47,11 @@ public:
   void applyLidarUpdate();
   // 逐点标量更新 (纯函数): R = sigma2 I, B 每行 6 维, 前 3 列对姿态,
   // 后 3 列对位置. 返回更新后的 P 与累计的 dx.
-  static void applySequentialLidarUpdate(
-      const Eigen::MatrixXd& B, const Eigen::VectorXd& r, double sigma2,
-      Eigen::Matrix<double, 24, 24>& P, Eigen::Matrix<double, 24, 1>& dx);
+  static void applySequentialLidarUpdate(const Eigen::MatrixXd& B,
+                                         const Eigen::VectorXd& r,
+                                         double sigma2,
+                                         Eigen::Matrix<double, 24, 24>& P,
+                                         Eigen::Matrix<double, 24, 1>& dx);
   bool propagateImu(double imu_time);
   void applyImuUpdate(const std::array<bool, 6>& saturated = {});
   void commitPrediction();
@@ -59,8 +61,9 @@ public:
                          const LidarParams& params, int group_idx,
                          int point_offset);
 
-  // 处理一个 IMU 样本: 单位归一、坏点过滤、传播、残差与饱和检查、更新.
-  // 返回 false 表示该样本被丢弃或传播被拒绝.
+  // 处理一个 IMU 样本: 单位归一、加速度毛刺门控
+  // (保留陀螺更新)、传播、残差与饱和检查、更新. 返回 false 仅表示传播被拒绝
+  // (如时间戳非递增).
   bool imuUpdate(const ImuSample& sample, const ImuParams& params);
 
   // 处理一组 LiDAR 量测: 传播到该段时刻并做量测更新.
@@ -102,6 +105,8 @@ private:
 
   double last_time_{0.0};
   double gravity_norm_{0.0};
+  // 连续高于常规上限 (acc_spike_max) 的加速度样本计数.
+  int consecutive_acc_high_count_{0};
 
   State x_;
   State x_predict;

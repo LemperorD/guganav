@@ -67,6 +67,7 @@ void LaserMappingNode::runCalibration() {
 
   while (rclcpp::ok() && stage_ != PointLioStage::TRACKING) {
     rclcpp::spin_some(shared_from_this());
+    resolveSelfFilterBoxTf();
     if (!processor_.calibrate()) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -113,15 +114,15 @@ void LaserMappingNode::initializeParameters() {
         std::vector<double>{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0});
 
     if (acc_bias.size() == 3) {
-      config_.imu.acc_bias =
-          Eigen::Vector3d(acc_bias[0], acc_bias[1], acc_bias[2]);
+      config_.imu.acc_bias = Eigen::Vector3d(acc_bias[0], acc_bias[1],
+                                             acc_bias[2]);
     } else if (config_.imu.calib_enable) {
       RCLCPP_WARN(get_logger(), "imu_acc_bias 需要 3 个数, 当前 %zu 个",
                   acc_bias.size());
     }
     if (gyro_bias.size() == 3) {
-      config_.imu.gyro_bias =
-          Eigen::Vector3d(gyro_bias[0], gyro_bias[1], gyro_bias[2]);
+      config_.imu.gyro_bias = Eigen::Vector3d(gyro_bias[0], gyro_bias[1],
+                                              gyro_bias[2]);
     } else if (config_.imu.calib_enable) {
       RCLCPP_WARN(get_logger(), "imu_gyro_bias 需要 3 个数, 当前 %zu 个",
                   gyro_bias.size());
@@ -198,9 +199,43 @@ void LaserMappingNode::initializeParameters() {
         "mapping.imu_acc_spike_thresh", 0.0);
     config_.imu.acc_spike_max = this->declare_parameter<double>(
         "mapping.imu_acc_spike_max", 0.0);
+    config_.imu.acc_spike_confirm_count = static_cast<int>(
+        this->declare_parameter<int64_t>("mapping.imu_acc_spike_confirm_count",
+                                         2));
 
     config_.lidar.preprocess.blind = this->declare_parameter<double>(
         "preprocess.blind", 1.0);
+    config_.lidar.preprocess.self_filter_box.enabled =
+        this->declare_parameter<bool>("preprocess.self_filter_box.enable",
+                                      false);
+    config_.lidar.preprocess.self_filter_box.frame =
+        this->declare_parameter<std::string>("preprocess.self_filter_box.frame",
+                                             "gimbal_yaw_odom");
+    const auto self_box_center = this->declare_parameter<std::vector<double>>(
+        "preprocess.self_filter_box.center",
+        std::vector<double>{0.0, 0.0, 0.10});
+    const auto self_box_size = this->declare_parameter<std::vector<double>>(
+        "preprocess.self_filter_box.size",
+        std::vector<double>{0.56, 0.56, 0.42});
+    if (self_box_center.size() == 3) {
+      config_.lidar.preprocess.self_filter_box.center = Eigen::Vector3f(
+          static_cast<float>(self_box_center[0]),
+          static_cast<float>(self_box_center[1]),
+          static_cast<float>(self_box_center[2]));
+    } else if (config_.lidar.preprocess.self_filter_box.enabled) {
+      RCLCPP_WARN(get_logger(),
+                  "preprocess.self_filter_box.center 需要 3 个数, 沿用默认");
+    }
+    if (self_box_size.size() == 3 && self_box_size[0] > 0.0
+        && self_box_size[1] > 0.0 && self_box_size[2] > 0.0) {
+      config_.lidar.preprocess.self_filter_box.size = Eigen::Vector3f(
+          static_cast<float>(self_box_size[0]),
+          static_cast<float>(self_box_size[1]),
+          static_cast<float>(self_box_size[2]));
+    } else if (config_.lidar.preprocess.self_filter_box.enabled) {
+      RCLCPP_WARN(get_logger(),
+                  "preprocess.self_filter_box.size 需要 3 个正数, 沿用默认");
+    }
     config_.lidar.lidar_type = static_cast<int>(
         this->declare_parameter<long>("preprocess.lidar_type", 1));
     config_.lidar.preprocess.lidar_type = config_.lidar.lidar_type;
@@ -354,10 +389,50 @@ void LaserMappingNode::initializeRos2Interfaces() {
   }
 
   preprocess_.configure(config_.lidar.preprocess);
+  if (config_.lidar.preprocess.self_filter_box.enabled
+      && !config_.lidar.preprocess.self_filter_box.frame.empty()) {
+    tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+    rclcpp::SubscriptionOptions tf_sub_opts;
+    tf_sub_opts.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(
+        *tf_buffer_, this, false, tf2_ros::DynamicListenerQoS(),
+        tf2_ros::StaticListenerQoS(), tf_sub_opts, tf_sub_opts);
+    resolveSelfFilterBoxTf();
+  }
   sensors_.configure(this, config_, &processor_, &preprocess_, callback_group_);
 }
 
+void LaserMappingNode::resolveSelfFilterBoxTf() {
+  if (self_filter_box_tf_ready_ || tf_buffer_ == nullptr
+      || !config_.lidar.preprocess.self_filter_box.enabled) {
+    return;
+  }
+  const auto& box = config_.lidar.preprocess.self_filter_box;
+  try {
+    const auto tf_msg = tf_buffer_->lookupTransform(
+        box.frame, config_.output_frame.lidar_frame, tf2::TimePointZero);
+    const auto& t = tf_msg.transform.translation;
+    const auto& q = tf_msg.transform.rotation;
+    Eigen::Quaternionf quat(static_cast<float>(q.w), static_cast<float>(q.x),
+                            static_cast<float>(q.y), static_cast<float>(q.z));
+    const Eigen::Matrix3f rot = quat.normalized().toRotationMatrix();
+    const Eigen::Vector3f trans(static_cast<float>(t.x),
+                                static_cast<float>(t.y),
+                                static_cast<float>(t.z));
+    preprocess_.setSelfFilterBoxTransform(rot, trans);
+    self_filter_box_tf_ready_ = true;
+    RCLCPP_INFO(get_logger(),
+                "Point-LIO 3D 自滤包围盒已就绪: frame='%s' <- '%s', "
+                "center=[%.2f, %.2f, %.2f], size=[%.2f, %.2f, %.2f]",
+                box.frame.c_str(), config_.output_frame.lidar_frame.c_str(),
+                box.center.x(), box.center.y(), box.center.z(), box.size.x(),
+                box.size.y(), box.size.z());
+  } catch (const tf2::TransformException&) {
+  }
+}
+
 void LaserMappingNode::processIteration() {
+  resolveSelfFilterBoxTf();
   // 定时器以 500 Hz 轮询, 但只有真正处理了新帧才发布输出。
   // 否则没有新帧时也会反复重发同一幅点云与同一条 path:
   // 既占满 CPU (每 2 ms 转换一次全分辨率点云),

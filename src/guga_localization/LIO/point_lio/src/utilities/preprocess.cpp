@@ -25,6 +25,34 @@ void Preprocess::configure(const PreprocessParams& params) {
   time_unit_ = params.timestamp_unit;
   blind_ = params.blind;
   det_range_ = params.det_range;
+  self_box_enabled_ = params.self_filter_box.enabled;
+  const Eigen::Vector3f half_size = 0.5F * params.self_filter_box.size;
+  self_box_min_ = params.self_filter_box.center - half_size;
+  self_box_max_ = params.self_filter_box.center + half_size;
+  self_box_tf_ready_ = false;
+}
+
+void Preprocess::setSelfFilterBoxTransform(
+    const Eigen::Matrix3f& rot_box_from_lidar,
+    const Eigen::Vector3f& trans_box_from_lidar) {
+  self_box_rot_ = rot_box_from_lidar;
+  self_box_trans_ = trans_box_from_lidar;
+  self_box_tf_ready_ = true;
+}
+
+bool Preprocess::isInsideSelfFilterBox(float x, float y, float z) const {
+  if (!self_box_enabled_ || !self_box_tf_ready_) {
+    return false;
+  }
+  const float bx = self_box_rot_(0, 0) * x + self_box_rot_(0, 1) * y
+                   + self_box_rot_(0, 2) * z + self_box_trans_.x();
+  const float by = self_box_rot_(1, 0) * x + self_box_rot_(1, 1) * y
+                   + self_box_rot_(1, 2) * z + self_box_trans_.y();
+  const float bz = self_box_rot_(2, 0) * x + self_box_rot_(2, 1) * y
+                   + self_box_rot_(2, 2) * z + self_box_trans_.z();
+  return bx >= self_box_min_.x() && bx <= self_box_max_.x()
+         && by >= self_box_min_.y() && by <= self_box_max_.y()
+         && bz >= self_box_min_.z() && bz <= self_box_max_.z();
 }
 
 void Preprocess::process(
@@ -108,7 +136,9 @@ void Preprocess::aviaHandler(
         pl_full_[i].curvature = msg->points[i].offset_time / float(1000000);
 
         double dist = pl_full_[i].getVector3fMap().squaredNorm();
-        if (dist < blind_ * blind_ || dist > det_range_ * det_range_)
+        if (dist < blind_ * blind_ || dist > det_range_ * det_range_
+            || isInsideSelfFilterBox(pl_full_[i].x, pl_full_[i].y,
+                                     pl_full_[i].z))
           continue;
 
         if (((abs(pl_full_[i].x - pl_full_[i - 1].x) > 1e-7)
@@ -140,7 +170,9 @@ void Preprocess::oust64Handler(
 
     if (range < (blind_ * blind_) || range > det_range_ * det_range_
         || isnan(pl_orig.points[i].x) || isnan(pl_orig.points[i].y)
-        || isnan(pl_orig.points[i].z))
+        || isnan(pl_orig.points[i].z)
+        || isInsideSelfFilterBox(pl_orig.points[i].x, pl_orig.points[i].y,
+                                 pl_orig.points[i].z))
       continue;
 
     PointType added_pt;
@@ -218,7 +250,8 @@ void Preprocess::velodyneHandler(
 
     double dist = added_pt.getVector3fMap().squaredNorm();
     {
-      if (dist > (blind_ * blind_) && dist < (det_range_ * det_range_)) {
+      if (dist > (blind_ * blind_) && dist < (det_range_ * det_range_)
+          && !isInsideSelfFilterBox(added_pt.x, added_pt.y, added_pt.z)) {
         pl_surf_.points.push_back(added_pt);
       }
     }
@@ -296,7 +329,8 @@ void Preprocess::hesaiHandler(
               > (blind_ * blind_)
           && added_pt.x * added_pt.x + added_pt.y * added_pt.y
                      + added_pt.z * added_pt.z
-                 < (det_range_ * det_range_)) {
+                 < (det_range_ * det_range_)
+          && !isInsideSelfFilterBox(added_pt.x, added_pt.y, added_pt.z)) {
         pl_surf_.points.push_back(added_pt);
       }
     }

@@ -8,47 +8,47 @@
 
 namespace {
 
-using M3 = Eigen::Matrix3d;
-using M12 = Eigen::Matrix<double, 12, 12>;
-using M24 = Eigen::Matrix<double, 24, 24>;
-using M24x12 = Eigen::Matrix<double, 24, 12>;
+  using M3 = Eigen::Matrix3d;
+  using M12 = Eigen::Matrix<double, 12, 12>;
+  using M24 = Eigen::Matrix<double, 24, 24>;
+  using M24x12 = Eigen::Matrix<double, 24, 12>;
 
-/// 稠密参考实现: F P F^T + F_w Q F_w^T dt, 用作块写法的对拍.
-M24 denseReference(const State& s, const M24& P, double dt, double q_bg,
-                   double q_ba, double q_g, double q_a) {
-  M24 F = M24::Identity();
-  F.block<3, 3>(0, 0) = Exp(-dt * s.omega);
-  F.block<3, 3>(0, 18) = dt * M3::Identity();
-  F.block<3, 3>(3, 6) = dt * M3::Identity();
-  F.block<3, 3>(6, 0) = -dt * s.rot * Hat(s.acc);
-  F.block<3, 3>(6, 15) = dt * M3::Identity();
-  F.block<3, 3>(6, 21) = dt * s.rot;
+  /// 稠密参考实现: F P F^T + F_w Q F_w^T dt, 用作块写法的对拍.
+  M24 denseReference(const State& s, const M24& P, double dt, double q_bg,
+                     double q_ba, double q_g, double q_a) {
+    M24 F = M24::Identity();
+    F.block<3, 3>(0, 0) = Exp(-dt * s.omega);
+    F.block<3, 3>(0, 18) = dt * M3::Identity();
+    F.block<3, 3>(3, 6) = dt * M3::Identity();
+    F.block<3, 3>(6, 0) = -dt * s.rot * Hat(s.acc);
+    F.block<3, 3>(6, 15) = dt * M3::Identity();
+    F.block<3, 3>(6, 21) = dt * s.rot;
 
-  M24x12 Fw = M24x12::Zero();
-  Fw.block<3, 3>(9, 0) = M3::Identity();
-  Fw.block<3, 3>(12, 3) = M3::Identity();
-  Fw.block<3, 3>(18, 6) = M3::Identity();
-  Fw.block<3, 3>(21, 9) = M3::Identity();
+    M24x12 Fw = M24x12::Zero();
+    Fw.block<3, 3>(9, 0) = M3::Identity();
+    Fw.block<3, 3>(12, 3) = M3::Identity();
+    Fw.block<3, 3>(18, 6) = M3::Identity();
+    Fw.block<3, 3>(21, 9) = M3::Identity();
 
-  M12 Q = M12::Zero();
-  Q.block<3, 3>(0, 0) = q_bg * M3::Identity();
-  Q.block<3, 3>(3, 3) = q_ba * M3::Identity();
-  Q.block<3, 3>(6, 6) = q_g * M3::Identity();
-  Q.block<3, 3>(9, 9) = q_a * M3::Identity();
+    M12 Q = M12::Zero();
+    Q.block<3, 3>(0, 0) = q_bg * M3::Identity();
+    Q.block<3, 3>(3, 3) = q_ba * M3::Identity();
+    Q.block<3, 3>(6, 6) = q_g * M3::Identity();
+    Q.block<3, 3>(9, 9) = q_a * M3::Identity();
 
-  return F * P * F.transpose() + Fw * Q * Fw.transpose() * dt;
-}
-
-/// 稠密且非对称性为零的初始协方差, 保证每个块都参与计算.
-M24 makeDenseSpd() {
-  M24 A;
-  for (int i = 0; i < 24; ++i) {
-    for (int j = 0; j < 24; ++j) {
-      A(i, j) = 0.01 * std::sin(0.7 * i + 1.3 * j);
-    }
+    return F * P * F.transpose() + Fw * Q * Fw.transpose() * dt;
   }
-  return A * A.transpose() + 0.1 * M24::Identity();
-}
+
+  /// 稠密且非对称性为零的初始协方差, 保证每个块都参与计算.
+  M24 makeDenseSpd() {
+    M24 A;
+    for (int i = 0; i < 24; ++i) {
+      for (int j = 0; j < 24; ++j) {
+        A(i, j) = 0.01 * std::sin(0.7 * i + 1.3 * j);
+      }
+    }
+    return A * A.transpose() + 0.1 * M24::Identity();
+  }
 
 }  // namespace
 
@@ -170,4 +170,157 @@ TEST(EskfGravityRefinement, TangentCovariancePreservesRadialNullspace) {
   const M3 Pvg = Pp.block<3, 3>(6, 15);
   EXPECT_GT(Pvg.norm(), 1e-6);
   EXPECT_LT((g_hat.transpose() * Pp.middleRows<3>(15)).norm(), 1e-14);
+}
+
+namespace {
+
+  ImuParams makeSimSpikeParams(int confirm_count = 2) {
+    ImuParams params;
+    params.acc_norm = 9.81;
+    params.processor.gravity_magnitude = 9.81;
+    params.processor.gravity = V3D(0.0, 0.0, -9.81);
+    params.check_saturation = true;
+    params.saturation_acc = 30.0;
+    params.saturation_gyro = 35.0;
+    params.acc_spike_thresh = 2.8;
+    params.acc_spike_max = 20.0;
+    params.acc_spike_confirm_count = confirm_count;
+    params.measurement_acc_cov = 0.1;
+    params.measurement_gyro_cov = 0.1;
+    return params;
+  }
+
+  void initStationaryEskf(ManifoldEskf& eskf, const ImuParams& params) {
+    PointLioParams cfg;
+    cfg.imu = params;
+    cfg.common.gravity_magnitude = params.processor.gravity_magnitude;
+    cfg.filter.gyr_cov_output = 100.0;
+    cfg.filter.acc_cov_output = 50.0;
+    cfg.filter.b_gyr_cov = 1e-4;
+    cfg.filter.b_acc_cov = 1e-4;
+    cfg.filter.init_omg_cov = 1.0;
+    cfg.filter.init_acc_cov = 1.0;
+    cfg.filter.init_b_gyr_cov = 1e-4;
+    cfg.filter.init_b_acc_cov = 1e-4;
+    cfg.filter.init_gravity_cov = 0.0;
+    eskf.initialize(cfg, nullptr, M3::Identity(), V3D::Zero());
+    eskf.set_gravity(params.processor.gravity);
+
+    ImuInitEstimate est;
+    est.static_count = 100;
+    est.mean_acc = V3D(0.0, 0.0, 9.81);
+    est.mean_gyr = V3D::Zero();
+    eskf.initState(est, params);
+    eskf.setStartTime(0.0);
+  }
+
+}  // namespace
+
+TEST(EskfImuSpikeFilter, SingleSpikeMasksAccPreservesGyroAndResets) {
+  const ImuParams params = makeSimSpikeParams(/*confirm_count=*/2);
+  ManifoldEskf eskf;
+  initStationaryEskf(eskf, params);
+
+  // 第 1 帧单次高加速度毛刺: 屏蔽加速度通道, 但保留陀螺仪角速度更新.
+  ImuSample s1;
+  s1.timestamp = 0.005;
+  s1.measurement.angular_velocity = V3D(0.0, 0.0, 1.5);
+  s1.measurement.linear_acceleration = V3D(24.0, 0.0, 9.81);
+  ASSERT_TRUE(eskf.imuUpdate(s1, params));
+  EXPECT_GT(eskf.get_x().omega.z(), 0.5);
+  EXPECT_NEAR(eskf.get_x().acc.x(), 0.0, 1e-9);
+
+  // 第 2 帧回归常规窗口, 应清零连续异常计数.
+  ImuSample s2;
+  s2.timestamp = 0.010;
+  s2.measurement.angular_velocity = V3D(0.0, 0.0, 1.5);
+  s2.measurement.linear_acceleration = V3D(0.0, 0.0, 9.81);
+  ASSERT_TRUE(eskf.imuUpdate(s2, params));
+  EXPECT_NEAR(eskf.get_x().acc.x(), 0.0, 1e-6);
+
+  // 第 3 帧再次单次毛刺: 计数已被清零, 仍只屏蔽加速度.
+  ImuSample s3;
+  s3.timestamp = 0.015;
+  s3.measurement.angular_velocity = V3D(0.0, 0.0, 1.5);
+  s3.measurement.linear_acceleration = V3D(24.0, 0.0, 9.81);
+  ASSERT_TRUE(eskf.imuUpdate(s3, params));
+  EXPECT_NEAR(eskf.get_x().acc.x(), 0.0, 1e-6);
+}
+
+TEST(EskfImuSpikeFilter, ConsecutivePhysicalHighAccPassesAfterConfirm) {
+  const ImuParams params = makeSimSpikeParams(/*confirm_count=*/2);
+  ManifoldEskf eskf;
+  initStationaryEskf(eskf, params);
+
+  // 先来一帧低于下界的异常, 再来一帧高于上界的异常: 方向相反, 都不应放行.
+  ImuSample s_low;
+  s_low.timestamp = 0.005;
+  s_low.measurement.angular_velocity = V3D(0.0, 0.0, 0.8);
+  s_low.measurement.linear_acceleration = V3D(0.0, 0.0, 5.0);
+  ASSERT_TRUE(eskf.imuUpdate(s_low, params));
+  EXPECT_NEAR(eskf.get_x().acc.z(), 9.81, 1e-9);
+
+  ImuSample s_high1;
+  s_high1.timestamp = 0.010;
+  s_high1.measurement.angular_velocity = V3D(0.0, 0.0, 0.8);
+  s_high1.measurement.linear_acceleration = V3D(23.0, 0.0, 9.81);
+  ASSERT_TRUE(eskf.imuUpdate(s_high1, params));
+  EXPECT_GT(eskf.get_x().omega.z(), 0.5);
+  EXPECT_NEAR(eskf.get_x().acc.x(), 0.0, 1e-9);
+
+  // 连续第 2 帧同方向物理大加速度 (|a| ≈ 25.0 < 0.99 * 30): 确认后放行.
+  ImuSample s_high2;
+  s_high2.timestamp = 0.015;
+  s_high2.measurement.angular_velocity = V3D(0.0, 0.0, 0.8);
+  s_high2.measurement.linear_acceleration = V3D(23.0, 0.0, 9.81);
+  ASSERT_TRUE(eskf.imuUpdate(s_high2, params));
+  EXPECT_GT(eskf.get_x().acc.x(), 10.0);
+}
+
+TEST(EskfImuSpikeFilter, ConsecutiveLowAccAlwaysMasksWhilePreservingGyro) {
+  const ImuParams params = makeSimSpikeParams(/*confirm_count=*/2);
+
+  // 刚体上坡弹跳失重段 (|a| = 5.0 < g - 2.8) 即使连续 5 帧也始终屏蔽加速度,
+  // 避免 200Hz IMU 漏采 1ms 着地冲量单向泵入负 v_z; 陀螺仪仍正常更新.
+  ManifoldEskf eskf_low;
+  initStationaryEskf(eskf_low, params);
+  for (int i = 1; i <= 5; ++i) {
+    ImuSample s;
+    s.timestamp = 0.005 * i;
+    s.measurement.angular_velocity = V3D(0.0, 0.0, 1.2);
+    s.measurement.linear_acceleration = V3D(0.0, 0.0, 5.0);
+    ASSERT_TRUE(eskf_low.imuUpdate(s, params));
+  }
+  EXPECT_GT(eskf_low.get_x().omega.z(), 0.8);
+  EXPECT_NEAR(eskf_low.get_x().acc.z(), 9.81, 1e-9);
+
+  // 刚体碰撞冲量模长远超饱和上限 (80 m/s²), 连续 3
+  // 帧也始终屏蔽加速度、保留陀螺.
+  ManifoldEskf eskf_high;
+  initStationaryEskf(eskf_high, params);
+  for (int i = 1; i <= 3; ++i) {
+    ImuSample s;
+    s.timestamp = 0.005 * i;
+    s.measurement.angular_velocity = V3D(0.0, 0.0, -1.0);
+    s.measurement.linear_acceleration = V3D(80.0, 0.0, 9.81);
+    ASSERT_TRUE(eskf_high.imuUpdate(s, params));
+  }
+  EXPECT_LT(eskf_high.get_x().omega.z(), -0.6);
+  EXPECT_NEAR(eskf_high.get_x().acc.x(), 0.0, 1e-9);
+}
+
+TEST(EskfImuSpikeFilter, ZeroConfirmCountAlwaysMasksOutOfWindow) {
+  const ImuParams params = makeSimSpikeParams(/*confirm_count=*/0);
+  ManifoldEskf eskf;
+  initStationaryEskf(eskf, params);
+
+  for (int i = 1; i <= 3; ++i) {
+    ImuSample s;
+    s.timestamp = 0.005 * i;
+    s.measurement.angular_velocity = V3D(0.0, 0.0, 1.0);
+    s.measurement.linear_acceleration = V3D(24.0, 0.0, 9.81);
+    ASSERT_TRUE(eskf.imuUpdate(s, params));
+  }
+  EXPECT_GT(eskf.get_x().omega.z(), 0.6);
+  EXPECT_NEAR(eskf.get_x().acc.x(), 0.0, 1e-9);
 }

@@ -40,6 +40,13 @@ enum LidType : uint8_t { AVIA = 1, VELO16, OUST64, HESA_IXT32 };
 /** @brief 时间戳单位 (用于解析不同雷达的时间格式) */
 enum TimeUnit : uint8_t { SEC = 0, MS = 1, US = 2, NS = 3 };
 
+struct SelfFilterBoxParams {
+  bool enabled{false};
+  std::string frame{"gimbal_yaw_odom"};
+  Eigen::Vector3f center{0.0F, 0.0F, 0.10F};
+  Eigen::Vector3f size{0.56F, 0.56F, 0.42F};
+};
+
 struct PreprocessParams {
   int lidar_type{AVIA};
   int point_filter_num{1};
@@ -48,6 +55,7 @@ struct PreprocessParams {
   int timestamp_unit{MS};
   double blind{1.0};
   double det_range{300.0};
+  SelfFilterBoxParams self_filter_box;
 };
 
 // ==================== 时间排序谓词 ====================
@@ -144,16 +152,28 @@ public:
 
   void configure(const PreprocessParams& params);
 
+  void setSelfFilterBoxTransform(const Eigen::Matrix3f& rot_box_from_lidar,
+                                 const Eigen::Vector3f& trans_box_from_lidar);
+
+  [[nodiscard]] bool isInsideSelfFilterBox(float x, float y, float z) const;
+
 private:
   bool given_offset_time_{false};  ///< 是否有硬件提供的时间戳
   int lidar_type_{AVIA};           ///< 雷达类型 (LID_TYPE 枚举)
   int point_filter_num_{1};        ///< 降采样间隔 (每 N 点取 1)
-  int n_scans_{6};           ///< 扫描线数, Livox 默认 6 线 (实际由 YAML 覆盖)
+  int n_scans_{6};  ///< 扫描线数, Livox 默认 6 线 (实际由 YAML 覆盖)
   int scan_rate_{10};        ///< 扫描频率 (Hz)
   int time_unit_{MS};        ///< 时间戳单位 (TIME_UNIT 枚举)
   float time_unit_scale_{};  ///< 时间单位缩放因子
   double det_range_{1000};   ///< 最大检测距离 (米)
-  double blind_{0.01};       ///< 盲区距离 (米, 此距离内的点被过滤)
+  double blind_{0.01};  ///< 盲区距离 (米, 此距离内的点被过滤)
+
+  bool self_box_enabled_{false};
+  bool self_box_tf_ready_{false};
+  Eigen::Matrix3f self_box_rot_{Eigen::Matrix3f::Identity()};
+  Eigen::Vector3f self_box_trans_{Eigen::Vector3f::Zero()};
+  Eigen::Vector3f self_box_min_{Eigen::Vector3f::Zero()};
+  Eigen::Vector3f self_box_max_{Eigen::Vector3f::Zero()};
 
   PointCloudXYZI pl_full_;  ///< 完整点云 (未滤波)
   PointCloudXYZI pl_surf_;  ///< 平面点 (最终输出)

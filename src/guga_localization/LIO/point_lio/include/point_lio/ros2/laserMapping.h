@@ -13,6 +13,8 @@
 #include <pcl/point_types.h>
 #include <pcl_conversions/pcl_conversions.h>
 #include <rclcpp/rclcpp.hpp>
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
 
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -79,6 +81,7 @@ private:
    * @return true 变换可用
    */
   bool resolveOdomExtrinsic();
+  void resolveSelfFilterBoxTf();
 
   /// @brief 收到定位状态: SUSPECT 开始累积, LOST 请求保存, FINE 清空缓存
 
@@ -101,6 +104,9 @@ private:
   rclcpp::CallbackGroup::SharedPtr callback_group_;
   rclcpp::TimerBase::SharedPtr processing_timer_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr debug_state_pub_;
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+  bool self_filter_box_tf_ready_{false};
 
   // ==================== 项目约定输出 (原 loam_interface) ====================
   /// 与底盘对齐的 odom 系下的点云, 供 terrain_analysis / small_gicp /

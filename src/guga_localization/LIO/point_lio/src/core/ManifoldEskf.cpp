@@ -50,11 +50,12 @@ void ManifoldEskf::initialize(const PointLioParams& config,
   gravity_norm_ = g_ref.norm();
   if (config.filter.init_gravity_cov > 0.0 && gravity_norm_ > 1e-6) {
     // 重力常值在线微调 (Q_g = 0): 将初始协方差投影到与重力垂直的二维切平面
-    // (I - g_hat g_hat^T), 只修正方向误差、锁定模长, 避免平地运动时 g_z 与 ba_z 耦合.
+    // (I - g_hat g_hat^T), 只修正方向误差、锁定模长, 避免平地运动时 g_z 与 ba_z
+    // 耦合.
     const V3D g_hat = g_ref / gravity_norm_;
-    P.block<3, 3>(15, 15) =
-        config.filter.init_gravity_cov
-        * (Matrix3d::Identity() - g_hat * g_hat.transpose());
+    P.block<3, 3>(15,
+                  15) = config.filter.init_gravity_cov
+                        * (Matrix3d::Identity() - g_hat * g_hat.transpose());
   } else {
     P.middleRows<3>(15).setZero();
     P.middleCols<3>(15).setZero();
@@ -63,6 +64,7 @@ void ManifoldEskf::initialize(const PointLioParams& config,
 
   configureFixedExtrinsic(lidar_rotation, lidar_translation);
   setMap(map);
+  consecutive_acc_high_count_ = 0;
 }
 
 ManifoldEskf::ManifoldEskf() {
@@ -118,6 +120,7 @@ void ManifoldEskf::setInitialCovariance(
 
 void ManifoldEskf::setStartTime(double t) {
   last_time_ = t;
+  consecutive_acc_high_count_ = 0;
 }
 
 void ManifoldEskf::setImuResidual(const Eigen::Matrix<double, 6, 1>& r) {
@@ -319,6 +322,7 @@ state_output ManifoldEskf::toStateOutput() const {
 
 void ManifoldEskf::initState(const ImuInitEstimate& estimate,
                              const ImuParams& params) {
+  consecutive_acc_high_count_ = 0;
   if (estimate.static_count == 0) {
     // 没有静止段, 不做重力对齐, 零偏保持零, 交给滤波器在线收敛.
     x_.rot = IMatrix3;
@@ -381,33 +385,59 @@ void ManifoldEskf::setInitialRotation(const V3D& tmp_gravity, M3D& rot) {
 bool ManifoldEskf::imuUpdate(const ImuSample& sample, const ImuParams& params) {
   const double acc_scale = params.processor.gravity_magnitude / params.acc_norm;
   const V3D acc_meas = sample.measurement.linear_acceleration * acc_scale;
-
-  // 比力模长应始终 >= g: 任何线性加速度都只会把它变大。模长低于
-  // g - 阈值的样本在物理上不可能, 是仿真器加速度通道的坏点; 模长超过
-  // 上限的同样丢弃。两类坏点都会被积分成垂直速度。
-  const double acc_norm = acc_meas.norm();
-  const bool acc_below_floor = params.acc_spike_thresh > 0.0
-                               && acc_norm < params.processor.gravity_magnitude
-                                                 - params.acc_spike_thresh;
-  const bool acc_above_ceiling = params.acc_spike_max > 0.0
-                                 && acc_norm > params.acc_spike_max;
-  if (acc_below_floor || acc_above_ceiling) {
-    return false;
-  }
-
   const V3D omega = sample.measurement.angular_velocity;
   if (!stateTransform(sample.timestamp, omega, acc_meas)) {
     return false;
   }
 
+  // 加速度毛刺门控: 仅屏蔽加速度通道, 始终保留陀螺仪角速度更新,
+  // 避免碰撞/上坡时丢姿态。 1) 低于 g - acc_spike_thresh
+  // 的失重/坏点始终屏蔽加速度通道 (不做连续放行):
+  //    仿真 1000Hz 刚体着地冲量在 200Hz 点采样 IMU 下极易漏采,
+  //    若放行连续失重段会单向泵入负 v_z。
+  // 2) 高于 acc_spike_max 的样本: 未触及饱和上限时, 单帧/短时毛刺屏蔽,
+  //    连续达到 acc_spike_confirm_count 帧视为真实持续大加速度/碰撞予以放行;
+  //    触及饱和上限 (0.99 * satu_acc) 时即使连续也始终屏蔽加速度通道。
+  const double acc_norm = acc_meas.norm();
+  const double floor_norm = params.processor.gravity_magnitude
+                            - params.acc_spike_thresh;
+  const bool acc_below_floor = params.acc_spike_thresh > 0.0
+                               && acc_norm < floor_norm;
+  const bool acc_above_ceiling = params.acc_spike_max > 0.0
+                                 && acc_norm > params.acc_spike_max;
+
+  const bool acc_hard_above = acc_above_ceiling && params.check_saturation
+                              && params.saturation_acc > 0.0
+                              && acc_norm >= std::max(
+                                     params.acc_spike_max,
+                                     0.99 * params.saturation_acc * acc_scale);
+
+  if (acc_above_ceiling) {
+    ++consecutive_acc_high_count_;
+  } else {
+    consecutive_acc_high_count_ = 0;
+  }
+
+  bool mask_acc = false;
+  if (acc_below_floor || acc_hard_above) {
+    mask_acc = true;
+  } else if (acc_above_ceiling) {
+    mask_acc = params.acc_spike_confirm_count <= 0
+               || consecutive_acc_high_count_ < params.acc_spike_confirm_count;
+  }
+
   const auto& state = get_x_predict();
   Matrix<double, 6, 1> r_I;
-  r_I.segment<3>(0) = sample.measurement.angular_velocity
-                      - (state.omega + state.bg);
-  r_I.segment<3>(3) = sample.measurement.linear_acceleration * acc_scale
-                      - (state.acc + state.ba);
+  r_I.segment<3>(0) = omega - (state.omega + state.bg);
+  r_I.segment<3>(3) = acc_meas - (state.acc + state.ba);
 
   std::array<bool, 6> saturated{};
+  if (mask_acc) {
+    saturated[3] = true;
+    saturated[4] = true;
+    saturated[5] = true;
+    r_I.segment<3>(3).setZero();
+  }
   if (params.check_saturation) {
     const double gyro[3] = {sample.measurement.angular_velocity(0),
                             sample.measurement.angular_velocity(1),
@@ -420,7 +450,7 @@ bool ManifoldEskf::imuUpdate(const ImuSample& sample, const ImuParams& params) {
         saturated[axis] = true;
         r_I(axis) = 0.0;
       }
-      if (std::abs(acc[axis]) >= 0.99 * params.saturation_acc) {
+      if (!mask_acc && std::abs(acc[axis]) >= 0.99 * params.saturation_acc) {
         saturated[axis + 3] = true;
         r_I(axis + 3) = 0.0;
       }
@@ -489,9 +519,7 @@ int ManifoldEskf::updateLidar(MeasureGroup& meas, FilterOutput& out,
     const Eigen::Vector3d p_body = pbody_list_[index];
     const double p_norm = p_body.norm();
     auto& points_near = nearest_points_[index];
-    {
-      map_->GetClosestPoint(point_world, points_near, NUM_MATCH_POINTS);
-    }
+    { map_->GetClosestPoint(point_world, points_near, NUM_MATCH_POINTS); }
 
     if (points_near.size() < NUM_MATCH_POINTS) {
       point_selected_surf_[index] = false;
@@ -499,9 +527,7 @@ int ManifoldEskf::updateLidar(MeasureGroup& meas, FilterOutput& out,
       ++near_num;
       point_selected_surf_[index] = false;
       bool plane_ok = false;
-      {
-        plane_ok = esti_plane(pabcd, points_near, params.plane_threshold);
-      }
+      { plane_ok = esti_plane(pabcd, points_near, params.plane_threshold); }
       if (plane_ok) {
         ++plane_num;
         const double pd2 = std::fabs(pabcd(0) * point_world.x

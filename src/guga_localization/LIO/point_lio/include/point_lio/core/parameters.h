@@ -64,7 +64,8 @@ struct FilterParams {
   double init_acc_cov{0.01};
   double init_b_gyr_cov{0.001};
   double init_b_acc_cov{0.001};
-  // 重力初始协方差 (投影到与重力垂直的二维切平面, Q_g = 0 常值在线微调; 0 冻结).
+  // 重力初始协方差 (投影到与重力垂直的二维切平面, Q_g = 0 常值在线微调; 0
+  // 冻结).
   double init_gravity_cov{1e-4};
 };
 
@@ -81,13 +82,16 @@ struct ImuParams {
   double saturation_acc{3.0};
   double saturation_gyro{35.0};
   double acc_norm{1.0};
-  /// 比力模长应始终 >= g (任何线性加速度都只会让它变大)。模长低于
-  /// g - 该值 (m/s²) 的样本视为坏点丢弃; <=0 关闭。仿真器起步瞬间会出现
-  /// 这种样本, 置 1.0 可挡掉。
+  /// 比力模长下界余量 (m/s²): 低于 g - 该值时始终屏蔽加速度通道 (保留陀螺更新),
+  /// <=0 关闭。轮式地面车出现 |a| < g - 阈值 属于仿真起步坏点或刚体弹跳失重
+  /// (200Hz 点采样 IMU 易漏采 1ms 着地冲量, 放行会单向泵入负 v_z)。
   double acc_spike_thresh{0.0};
-  /// 比力模长上限 (m/s²)。超过该值的样本同样丢弃, 用于挡掉大幅向上的
-  /// 坏点; <=0 关闭。
+  /// 比力模长常规上界 (m/s²): 超过该值进入高加速度毛刺门控; <=0 关闭。
   double acc_spike_max{0.0};
+  /// 连续高加速度确认帧数 (仅作用于超过 acc_spike_max 且未触及饱和上限的样本,
+  /// 陀螺仪始终保留更新): >=2 滤单帧/短时尖峰并放行连续真实大加速度,
+  /// <=0 超上限即屏蔽加速度量测。
+  int acc_spike_confirm_count{2};
   double measurement_acc_cov{0.1};
   double measurement_gyro_cov{0.1};
 
