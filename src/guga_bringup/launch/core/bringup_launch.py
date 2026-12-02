@@ -48,6 +48,7 @@ def generate_launch_description():
     planner_params_file = LaunchConfiguration("planner_params_file")
     planner = LaunchConfiguration("planner")
     controller = LaunchConfiguration("controller")
+    terrain_backend = LaunchConfiguration("terrain_backend")
 
     # ── <robot_namespace> 文件替换 ──
     # nav2_common 的 ReplaceString 把输入当文件打开：simulation 分层模式下
@@ -120,6 +121,12 @@ def generate_launch_description():
         default_value="mppi",
         choices=["pid", "mppi", "mpc"],
         description="Controller profile, forwarded to navigation_launch for chassis mode",
+    )
+    declare_terrain_backend_cmd = DeclareLaunchArgument(
+        "terrain_backend",
+        default_value="terrain_analysis",
+        choices=["terrain_analysis", "groundgrid"],
+        description="Terrain segmentation backend forwarded to navigation_launch",
     )
     # 三文件默认值：显式 params_file 非空（reality / 调试）时退化为单文件；
     # 否则用 simulation 分层默认（simulation_launch 总会显式传入覆盖）。
@@ -306,6 +313,7 @@ def generate_launch_description():
                     "planner_params_file": planner_params_file,
                     "planner": planner,
                     "controller": controller,
+                    "terrain_backend": terrain_backend,
                     "use_composition": use_composition,
                     "use_respawn": use_respawn,
                     "container_name": "nav2_container",
@@ -327,6 +335,7 @@ def generate_launch_description():
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_planner_cmd)
     ld.add_action(declare_controller_cmd)
+    ld.add_action(declare_terrain_backend_cmd)
     ld.add_action(declare_base_params_file_cmd)
     ld.add_action(declare_controller_params_file_cmd)
     ld.add_action(declare_planner_params_file_cmd)

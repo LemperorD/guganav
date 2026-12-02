@@ -39,6 +39,7 @@ def generate_launch_description():
     # 显式 params_file:= 时退化为单文件（三份都指向它）
     planner = LaunchConfiguration("planner")
     controller = LaunchConfiguration("controller")
+    terrain_backend = LaunchConfiguration("terrain_backend")
     base_params_file = LaunchConfiguration("base_params_file")
     controller_params_file = LaunchConfiguration("controller_params_file")
     planner_params_file = LaunchConfiguration("planner_params_file")
@@ -117,6 +118,12 @@ def generate_launch_description():
         ),
         choices=["pid", "mppi", "mpc"],
         description="Controller: pid (omni PID), mppi, or mpc",
+    )
+    declare_terrain_backend_cmd = DeclareLaunchArgument(
+        "terrain_backend",
+        default_value="terrain_analysis",
+        choices=["terrain_analysis", "groundgrid"],
+        description="Terrain segmentation backend: terrain_analysis or groundgrid",
     )
 
     # 三个文件默认值：显式 params_file 非空时三份都指向它（单文件覆盖）；
@@ -321,6 +328,7 @@ def generate_launch_description():
             "controller_params_file": controller_params_file,
             "planner_params_file": planner_params_file,
             "controller": controller,
+            "terrain_backend": terrain_backend,
             "autostart": autostart,
             "use_composition": use_composition,
             "use_respawn": use_respawn,
@@ -356,6 +364,7 @@ def generate_launch_description():
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_planner_cmd)
     ld.add_action(declare_controller_cmd)
+    ld.add_action(declare_terrain_backend_cmd)
     ld.add_action(declare_params_file_cmd)
     ld.add_action(declare_base_params_file_cmd)
     ld.add_action(declare_controller_params_file_cmd)

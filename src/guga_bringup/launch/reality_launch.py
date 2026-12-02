@@ -43,6 +43,7 @@ def generate_launch_description():
     # ── 参数分层（与 simulation 同机制）：planner/controller 选择 → 三文件合并 ──
     planner = LaunchConfiguration("planner")
     controller = LaunchConfiguration("controller")
+    terrain_backend = LaunchConfiguration("terrain_backend")
     base_params_file = LaunchConfiguration("base_params_file")
     controller_params_file = LaunchConfiguration("controller_params_file")
     planner_params_file = LaunchConfiguration("planner_params_file")
@@ -111,6 +112,11 @@ def generate_launch_description():
     declare_controller_cmd = DeclareLaunchArgument(
         "controller", default_value="mppi", choices=["pid", "mppi"],
         description="Controller: pid or mppi (config/reality/controller/)",
+    )
+    declare_terrain_backend_cmd = DeclareLaunchArgument(
+        "terrain_backend", default_value="terrain_analysis",
+        choices=["terrain_analysis", "groundgrid"],
+        description="Terrain segmentation backend: terrain_analysis or groundgrid",
     )
 
     def reality_params_file(which):
@@ -341,6 +347,7 @@ def generate_launch_description():
             "use_sim_time": use_sim_time,
             "controller": controller,
             "planner": planner,
+            "terrain_backend": terrain_backend,
             "params_file": params_file,
             "base_params_file": base_params_file,
             "controller_params_file": controller_params_file,
@@ -400,6 +407,7 @@ def generate_launch_description():
     ld.add_action(declare_params_file_cmd)
     ld.add_action(declare_planner_cmd)
     ld.add_action(declare_controller_cmd)
+    ld.add_action(declare_terrain_backend_cmd)
     ld.add_action(declare_base_params_file_cmd)
     ld.add_action(declare_controller_params_file_cmd)
     ld.add_action(declare_planner_params_file_cmd)

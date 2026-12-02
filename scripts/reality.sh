@@ -58,6 +58,7 @@ cleanup_reality_processes() {
     "small_gicp"
     "scan_to_sensor_frame"
     "terrain_analysis"
+    "groundgrid"
     "controller_server"
     "planner_server"
     "bt_navigator"

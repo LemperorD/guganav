@@ -26,6 +26,7 @@ def generate_launch_description():
     planner_params_file = LaunchConfiguration("planner_params_file")
     planner = LaunchConfiguration("planner")
     controller = LaunchConfiguration("controller")
+    terrain_backend = LaunchConfiguration("terrain_backend")
     use_composition = LaunchConfiguration("use_composition")
     container_name = LaunchConfiguration("container_name")
     container_name_full = (namespace, "/", container_name)
@@ -85,6 +86,12 @@ def generate_launch_description():
         default_value="mppi",
         choices=["pid", "mppi", "mpc"],
         description="Controller profile: pid (omni PID), mppi, or mpc",
+    )
+    declare_terrain_backend_cmd = DeclareLaunchArgument(
+        "terrain_backend",
+        default_value="terrain_analysis",
+        choices=["terrain_analysis", "groundgrid"],
+        description="Terrain segmentation backend: terrain_analysis or groundgrid",
     )
 
     declare_use_sim_time_cmd = DeclareLaunchArgument(
@@ -157,13 +164,33 @@ def generate_launch_description():
         "log_level", default_value="info", description="log level"
     )
 
-    # 非组合模式：独立进程运行 terrain_analysis（组件化后仍保留独立入口）
+    # 非组合模式：按 terrain_backend 选择独立进程运行 terrain_analysis 或 groundgrid
     start_terrain_analysis_cmd = Node(
         package="terrain_analysis",
         executable="terrain_analysis_exe",
         name="terrain_analysis",
         output="screen",
-        condition=IfCondition(PythonExpression(["not ", use_composition])),
+        condition=IfCondition(
+            PythonExpression(
+                ["not ", use_composition, " and '", terrain_backend, "' == 'terrain_analysis'"]
+            )
+        ),
+        respawn=use_respawn,
+        respawn_delay=2.0,
+        arguments=["--ros-args", "--log-level", log_level],
+        parameters=configured_params,
+    )
+
+    start_groundgrid_cmd = Node(
+        package="groundgrid",
+        executable="groundgrid_exe",
+        name="groundgrid",
+        output="screen",
+        condition=IfCondition(
+            PythonExpression(
+                ["not ", use_composition, " and '", terrain_backend, "' == 'groundgrid'"]
+            )
+        ),
         respawn=use_respawn,
         respawn_delay=2.0,
         arguments=["--ros-args", "--log-level", log_level],
@@ -290,8 +317,12 @@ def generate_launch_description():
         ],
     )
 
-    load_composable_nodes = LoadComposableNodes(
-        condition=IfCondition(use_composition),
+    load_terrain_analysis_composable = LoadComposableNodes(
+        condition=IfCondition(
+            PythonExpression(
+                [use_composition, " and '", terrain_backend, "' == 'terrain_analysis'"]
+            )
+        ),
         target_container=container_name_full,
         composable_node_descriptions=[
             ComposableNode(
@@ -301,6 +332,31 @@ def generate_launch_description():
                 parameters=configured_params,
                 extra_arguments=[{'use_intra_process_comms': True}],
             ),
+        ],
+    )
+
+    load_groundgrid_composable = LoadComposableNodes(
+        condition=IfCondition(
+            PythonExpression(
+                [use_composition, " and '", terrain_backend, "' == 'groundgrid'"]
+            )
+        ),
+        target_container=container_name_full,
+        composable_node_descriptions=[
+            ComposableNode(
+                package="groundgrid",
+                plugin="groundgrid::GroundGridNode",
+                name="groundgrid",
+                parameters=configured_params,
+                extra_arguments=[{'use_intra_process_comms': True}],
+            ),
+        ],
+    )
+
+    load_composable_nodes = LoadComposableNodes(
+        condition=IfCondition(use_composition),
+        target_container=container_name_full,
+        composable_node_descriptions=[
             ComposableNode(
                 package="scan_to_sensor_frame",
                 plugin="scan_to_sensor_frame::ScanToSensorFrameNode",
@@ -393,6 +449,7 @@ def generate_launch_description():
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_planner_cmd)
     ld.add_action(declare_controller_cmd)
+    ld.add_action(declare_terrain_backend_cmd)
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_params_file_cmd)
     ld.add_action(declare_base_params_file_cmd)
@@ -405,7 +462,10 @@ def generate_launch_description():
     ld.add_action(declare_log_level_cmd)
     # Add the actions to launch all of the navigation nodes
     ld.add_action(start_terrain_analysis_cmd)
+    ld.add_action(start_groundgrid_cmd)
     ld.add_action(load_nodes)
+    ld.add_action(load_terrain_analysis_composable)
+    ld.add_action(load_groundgrid_composable)
     ld.add_action(load_composable_nodes)
 
     return ld

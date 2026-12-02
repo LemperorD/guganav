@@ -200,6 +200,7 @@ cleanup_simulation_processes() {
     "pcd_to_pointcloud"
     "scan_to_sensor_frame"
     "terrain_analysis"
+    "groundgrid"
     "controller_server"
     "planner_server"
     "bt_navigator"
@@ -567,6 +568,7 @@ fi
 install_simulation_cleanup_traps
 set +e
 ros2 launch guga_bringup simulation_launch.py \
+  terrain_backend:=groundgrid \
   world:="$world" \
   slam:="$slam" \
   use_composition:=True \
