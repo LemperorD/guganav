@@ -12,6 +12,8 @@ local_costmap:
         plugin: "pb_nav2_costmap_2d::ObstacleLayerLocal"
         enabled: true
         footprint_clearing_enabled: true
+        min_obstacle_height: -3.0
+        max_obstacle_height: 3.0
         combination_method: 1
         observation_sources: terrain_map terrain_returns_current
 
@@ -30,8 +32,8 @@ local_costmap:
           obstacle_min_range: 0.2
           raytrace_max_range: 5.5
           raytrace_min_range: 0.2
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.0
+          min_obstacle_height: -3.0
+          max_obstacle_height: 3.0
 
         terrain_returns_current:
           data_type: "PointCloud2"
@@ -61,9 +63,13 @@ local_costmap:
 
 behavior_server:
   ros__parameters:
-    max_escape_distance: 0.5
-
-    escape_clearance: 0.1
+    # behavior_server 的 cmd_vel 同样走 cmd_vel_controller -> velocity_smoother -> nonrotating_vel_transform -> cmd_vel。
+    # mppi 启动即 littleTES 自旋，这里必须与 local_costmap 一致使用 base_footprint_nonrotating，
+    # 否则 EscapeObstacleLayer 按旋转的 base_footprint 扣一次 yaw，nonrotating_vel_transform 再扣一次 yaw，
+    # 导致脱困方向偏移 -yaw（车头朝 ±180° 时直接反向撞墙，小陀螺时原地打转）。
+    robot_base_frame: base_footprint_nonrotating
+    default_max_distance: 1.2
+    exit_clearance: 0.1
 
 smoother_server:
   ros__parameters:
@@ -113,7 +119,7 @@ controller_server:
       plugin: "nav2_controller::SimpleGoalChecker"
       xy_goal_tolerance: 0.15
       yaw_goal_tolerance: 6.28
-    failure_tolerance: 0.3
+    failure_tolerance: 1.0 # 宽容瞬时采样全碰/代价地图抖动(原 0.3s 易一闪即挂导致导航中断)
     # 三个速度阈值（min_x/min_y/min_theta_velocity_threshold）在此故意不写：
     # MPPI 用 Omni 运动模型，y 方向存在小幅横向速度，Nav2 默认的
     # 0.0001/0.0001/0.0001 即是当前生效值（已确认 controller_server.cpp 的声明默认值）。
@@ -125,7 +131,7 @@ controller_server:
 
     FollowPath:
       plugin: "guga_source_mppi_controller::MPPIController"
-      time_steps: 56
+      time_steps: 48 # 1.60s 预测时域(对齐实车，减少室内窄道末端误判撞墙)
       debug_timing: false
       # model_dt 必须与控制周期 1/controller_frequency 对齐（检查容差 1e-6）：
       #   - period < model_dt → 仅告警，控制序列移位关闭
@@ -133,8 +139,9 @@ controller_server:
       #   - period > model_dt → configure 抛异常，controller_server 起不来
       # YAML 不支持计算式；1/30 ≈ 0.033333333333，写 0.033333333（误差 <1e-6 即可）。
       # 若改 controller_frequency，model_dt 需同步改为 1/频率。
-      model_dt: 0.0166666666667
+      model_dt: 0.01666667
       batch_size: 1800
+      retry_attempt_limit: 3 # 单周期全碰时最多重置重采 3 次(原默认 1 次，偶发采样全碰直接抛异常)
       vx_std: 0.5
       vy_std: 0.5
       wz_std: 1.0
@@ -144,16 +151,12 @@ controller_server:
       wz_max: 3.0
       # 第 0 步用真实控制周期、之后用 model_dt（见 optimizer.cpp 的
       # applyControlSequenceInterIterationConstraints / applyControlSequenceConstraints）。
-      # 起始值建议先与 velocity_smoother 的 max_accel/max_decel 对齐（当前 4.5 / -4.5），
-      # 台架实测后再收；ay 受麦克纳姆轮横向摩擦限制，通常比 ax 小。
-      # 注意单位：ax/ay 是 m/s²，az 是 rad/s²（实车 wz_max=0，az 暂时用不到）。
-      # 采样标准差建议同步按 a_max·model_dt 收缩（4.5 × 1/30 ≈ 0.15），
-      # 否则 vx_std=0.2 会在采样物理不可达的状态，表现为抖动。
-      ax_max: 3.0
-      ax_min: -3.0
-      ay_max: 3.0
-      ay_min: -3.0
-      iteration_count: 1
+      # 与下方 velocity_smoother 的 max_accel/max_decel 对齐，避免减速预测过于保守导致冲向弯道时所有轨迹在刹停前全撞 253。
+      ax_max: 2.5
+      ax_min: -4.5
+      ay_max: 2.5
+      ay_min: -4.5
+      iteration_count: 2 # 对齐实车：2 次迭代可把高速均值轨迹拉离障碍，显著减少单拍全碰
       temperature: 0.3
       gamma: 0.015
       motion_model: "Omni"
@@ -250,13 +253,13 @@ controller_server:
 
 velocity_smoother:
   ros__parameters:
-    smoothing_frequency: 20.0
+    smoothing_frequency: 30.0 # 对齐 controller_frequency(30 Hz)
 
     scale_velocities: True
 
-    max_accel: [2.0, 2.0, 2.5]
+    max_accel: [2.5, 2.5, 3.0]
 
-    max_decel: [-3.0, -3.0, -4.0]
+    max_decel: [-4.5, -4.5, -4.5]
 
 global_costmap:
   global_costmap:
@@ -267,6 +270,8 @@ global_costmap:
         plugin: "pb_nav2_costmap_2d::ObstacleLayerLocal"
         enabled: true
         footprint_clearing_enabled: true
+        min_obstacle_height: -3.0
+        max_obstacle_height: 3.0
         combination_method: 1
         observation_sources: terrain_map terrain_returns_current
         terrain_map:
@@ -284,8 +289,8 @@ global_costmap:
           obstacle_min_range: 0.2
           raytrace_max_range: 5.0 # 试验值：与平面网格每轴 ±5.1 m 相当；对角约 7.2 m 方向上的标记清不到，待实车对比
           raytrace_min_range: 0.2
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.0
+          min_obstacle_height: -3.0
+          max_obstacle_height: 3.0
         terrain_returns_current:
           data_type: "PointCloud2"
           topic: <robot_namespace>/terrain_returns_current

@@ -55,6 +55,11 @@ local_costmap:
         inflation_radius: 0.36
         num_threads: 4
 
+behavior_server:
+  ros__parameters:
+    # 与 local_costmap / nonrotating_vel_transform 对齐，避免 littleTES 自旋下脱困速度被二次扣 yaw
+    robot_base_frame: base_footprint_nonrotating
+
 smoother_server:
   ros__parameters:
     SmoothPath:
@@ -157,6 +162,8 @@ global_costmap:
         plugin: "pb_nav2_costmap_2d::ObstacleLayerLocal"
         enabled: true
         footprint_clearing_enabled: true
+        min_obstacle_height: -3.0
+        max_obstacle_height: 3.0
         combination_method: 1
         observation_sources: terrain_map terrain_returns_current
         terrain_map:
@@ -174,8 +181,8 @@ global_costmap:
           obstacle_min_range: 0.2
           raytrace_max_range: 5.0 # 试验值：与平面网格每轴 ±5.1 m 相当；对角约 7.2 m 方向上的标记清不到，待实车对比
           raytrace_min_range: 0.2
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.0
+          min_obstacle_height: -3.0
+          max_obstacle_height: 3.0
         terrain_returns_current:
           data_type: "PointCloud2"
           topic: <robot_namespace>/terrain_returns_current

@@ -16,7 +16,7 @@ controller_server:
       plugin: "nav2_controller::SimpleGoalChecker"
       xy_goal_tolerance: 0.15
       yaw_goal_tolerance: 0.5
-    failure_tolerance: 0.3
+    failure_tolerance: 1.0 # 宽容瞬时采样全碰/代价地图抖动(原 0.3s 易偶发触发导航失败)
     odom_topic: odometry
     # 三个速度阈值（min_x/min_y/min_theta_velocity_threshold）在此故意不写：
     # MPPI 用 Omni 运动模型，y 方向存在小幅横向速度，Nav2 默认的
@@ -40,6 +40,7 @@ controller_server:
       # 若改 controller_frequency，model_dt 需同步改为 1/频率。
       model_dt: 0.03333333333
       batch_size: 1400
+      retry_attempt_limit: 3 # 单周期全碰时最多重置重采 3 次(原默认 1 次，降低偶发 Optimizer fail 概率)
       # 耗时归因：true 时每 2 s 打印一行单周期拆解（prepare/optimize/平滑）以及每个
       # critic 的耗时（critic_manager.cpp / optimizer.cpp）。定位"算不过来"时打开
       debug_timing: false
@@ -210,6 +211,8 @@ local_costmap:
         plugin: "pb_nav2_costmap_2d::ObstacleLayerLocal"
         enabled: true
         footprint_clearing_enabled: true
+        min_obstacle_height: -3.0
+        max_obstacle_height: 3.0
         combination_method: 1
         observation_sources: terrain_map terrain_returns_current
         terrain_map:
@@ -227,8 +230,9 @@ local_costmap:
           obstacle_min_range: 0.2
           raytrace_max_range: 5.5
           raytrace_min_range: 0.2
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.0
+          # 源级与图层级高度过滤的是 odom 绝对 z；下坡进入负 z 区间时留 0.0 会把障碍点滤掉
+          min_obstacle_height: -3.0
+          max_obstacle_height: 3.0
         terrain_returns_current:
           data_type: "PointCloud2"
           topic: <robot_namespace>/terrain_returns_current
@@ -264,6 +268,8 @@ global_costmap:
         plugin: "pb_nav2_costmap_2d::ObstacleLayerLocal"
         enabled: true
         footprint_clearing_enabled: true
+        min_obstacle_height: -3.0
+        max_obstacle_height: 3.0
         combination_method: 1
         observation_sources: terrain_map terrain_returns_current
         terrain_map:
@@ -281,8 +287,8 @@ global_costmap:
           obstacle_min_range: 0.2
           raytrace_max_range: 5.0 # 试验值：与平面网格每轴 ±5.1 m 相当；对角约 7.2 m 方向上的标记清不到，待实车对比
           raytrace_min_range: 0.2
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.0
+          min_obstacle_height: -3.0
+          max_obstacle_height: 3.0
         terrain_returns_current:
           data_type: "PointCloud2"
           topic: <robot_namespace>/terrain_returns_current

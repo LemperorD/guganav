@@ -13,7 +13,7 @@ point_lio:
     check_satu: True
     init_map_size: 10
     point_filter_num: 8 # Options: 4, 3
-    filter_size_surf: 0.5 # Options: 0.5, 0.3, 0.2, 0.15, 0.1
+    filter_size_surf: 0.3 # Options: 0.5, 0.3, 0.2, 0.15, 0.1 (兼顾低洞/短坡几何分辨与实时帧率)
     filter_size_map: 0.2 # Options: 0.5, 0.3, 0.15, 0.1
     ivox_nearby_type: 6 # Options: 0, 6, 18, 26
 
@@ -28,27 +28,34 @@ point_lio:
       scan_line: 32
       timestamp_unit: 2 # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
       blind: 0.5
+      # 可选：用 3D 自滤包围盒替换 0.5 m 球形盲区（调准后把 enable 改 true 并将 blind 降到 0.10）
+      self_filter_box:
+        enable: false
+        frame: "chassis" # 仿真雷达固连在 chassis（实车为 gimbal_yaw_odom）
+        center: [0.0, 0.0, 0.15]
+        size: [0.58, 0.52, 0.44]
 
     mapping:
       lidar_time_inte: 0.1
       satu_acc: 30.0 # the saturation value of IMU's acceleration. not related to the units
       satu_gyro: 35.0 # the saturation value of IMU's angular velocity. not related to the units
       acc_norm: 9.81 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
-      lidar_meas_cov: 0.1 # 降低雷达更新增益, 避免错误残差把 vel 拉飞
-      acc_cov_output: 50.0
-      gyr_cov_output: 100.0
-      b_acc_cov: 0.0001
-      b_gyr_cov: 0.0001
-      imu_meas_acc_cov: 20.0
-      imu_meas_omg_cov: 1.0
-      # 比力模长应始终 >= g; 起步瞬间仿真器会给出模长掉到 1 甚至 0.5 的
-      # 坏点。模长低于 g - 1.0 的样本直接丢弃; <=0 关闭
+      lidar_meas_cov: 0.01 # 与实车对齐，增强地面/坡面点面对 Z 的约束authority
+      acc_cov_output: 5.0
+      gyr_cov_output: 10.0
+      b_acc_cov: 5.0e-7 # 与实车对齐，防止爬坡瞬态把 ba_z 拉偏导致持续下沉
+      b_gyr_cov: 5.0e-7
+      imu_meas_acc_cov: 0.5
+      imu_meas_omg_cov: 0.05
+      # 加速度毛刺门控 (仅屏蔽加速度通道, 始终保留陀螺仪角速度更新):
+      # 1) 低于 g - 1.0 ≈ 8.81 m/s² 始终屏蔽加速度 (挡掉仿真刚体上坡弹跳失重段，避免 200Hz IMU 漏采 1ms 着地冲量单向泵入负 v_z);
+      # 2) 高于 18.0 m/s² 且未触及 satu_acc=30 时，单帧尖峰屏蔽、连续 >= 2 帧放行真实大加速度/碰撞。
       imu_acc_spike_thresh: 1.0
-      # 模长上限 (m/s²), 挡掉向上跳的坏点; <=0 关闭
-      imu_acc_spike_max: 15.0
-      plane_thr: 0.02 # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
-      match_s: 81.0
-      ivox_grid_resolution: 0.5
+      imu_acc_spike_max: 18.0
+      imu_acc_spike_confirm_count: 2
+      plane_thr: 0.05 # 0.02 在 15° 坡折线+1cm 仿真噪声下过严，0.05 保证坡面与洞口地面稳定拟合
+      match_s: 10.0 # 与实车对齐，避免 Z 轻微扰动后地面点全部被拒导致永久失锁
+      ivox_grid_resolution: 0.25 # 低于 0.26m 洞净高避免洞顶与坡面混格，配合 0.3m 帧降采样兼顾实时帧率
       # simulation_robot.sdf.xmacro 中 livox 的 roll = -pi/18 = -10 度,
       # IMU 与雷达同姿态; 该姿态下 IMU 系的比力方向为 (0, 1.703, -9.66),
       # 仅作为 gravity_init 的参考值; 传播用的 gravity 是世界系竖直。
@@ -131,6 +138,66 @@ terrain_analysis:
     groundFloorZ: -0.2 # 地面候选的绝对高度地板(odom z)：低于此值的点不参与地面估计，也是该阶段唯一的候选筛选。须贴近实际地面z：odom原点与base_footprint重合（实测 odom→base_footprint 为单位变换），平地地面z≈0，故取地面下方约0.2m。注意 lidar_z 是雷达高度(平地+0.230)，不是本值的基准；下坡时地面会低于该地板而被排除，坡面需重设
     maxRelZ: 0.5
     disRatioZ: 0.0 # Z 值的最大最小范围由这两个值决定，但是并不等于这两个值，是有一个比例关系的，距离机器人越远，限定范围就越大，这其中考虑了坡度
+
+groundgrid:
+  ros__parameters:
+    use_sim_time: True
+    scan_topic: "livox/lidar" # 直接订阅未降采样原始点云(60000点/帧)，避免 point_lio 0.5m 体素把地面压成稀疏残渣
+    odom_frame: "odom"
+    base_frame: "base_footprint" # 直接从 TF odom->base_footprint 获取精确车底地面 z，避免手动填高度偏移
+    dimension: 12.0 # 局部滚动高程图边长(m)，实际自动取奇数格(81x81)
+    resolution: 0.15 # 高程网格分辨率(m)
+    accumulate_frames: 1 # 仿真原始点云单帧 60000 点已足够密，1 帧零拖影
+    obstacle_frames: 1
+    point_stride: 2 # 每 2 点取 1 点(30000点/帧)，兼顾论文级密度与亚毫秒性能
+    self_filter_radius: 0.10 # 仅保留雷达最小光学死区，车体改由下方 3D 包围盒精确剔除
+    self_filter_box_enable: true
+    self_filter_frame: "chassis" # 仿真雷达固连在 chassis（原点也在转轴中心）；也可改 gimbal_yaw_odom
+    self_filter_box_center: [0.0, 0.0, 0.15] # 参考系下包围盒中心 [cx, cy, cz](m)，支持 ros2 param set 实时挪动
+    self_filter_box_size: [0.58, 0.52, 0.44] # 参考系下包围盒长宽高 [lx, ly, lz](m)
+    lidar_height_above_ground: 0.183 # TF 查不到 base_frame 时的回退高度
+    min_relative_z: -1.5
+    max_relative_z: 2.5
+    distance_ratio_z: 0.3
+    min_distance: 0.15 # 无遮挡半区释放近距视野
+    patch_size_change_distance: 3.5
+    vertical_point_ang_dist: 0.0034906585
+    expected_points_scale: 0.25 # 适配 30000 点/帧稠密扫描
+    point_count_cell_variance_threshold: 8
+    distance_factor: 0.0001
+    minimum_distance_factor: 0.0012
+    ground_patch_detection_minimum_point_count_threshold: 0.25
+    occupied_cells_point_count_factor: 20.0
+    occupied_cells_decrease_factor: 5.0
+    outlier_tolerance: 0.1
+    min_outlier_detection_ground_confidence: 1.25
+    min_point_height_threshold: 0.10
+    min_point_height_obstacle_threshold: 0.05
+    ceiling_clearance: 0.15 # Nav2 terrain_map 距局部地面净空上界(m)：RMUL2027/room_207 过洞净高仅 25-26cm，须低于洞顶下沿且与 terrain_analysis(0.15-0.20)对齐；支持 ros2 param set 热调
+    vis_max_obstacle_height: 2.5 # RViz segmented_cloud 保留 2.5 m 完整红墙观感
+    tf_wait_timeout_sec: 0.5 # 等待 LIO TF 追上扫描时间戳的最大时长(s)，避免拿过期位姿把墙拧歪
+    scan_qos_best_effort: false # ros_gz_bridge 原始点云为 1.9MB RELIABLE，必须用 RELIABLE 避免分片丢包
+    consider_drop: false
+    map_frame: "map"
+    static_map_topic: "map"
+    gicp_state_topic: "gicp_state"
+    obstacle_filter_log_odds_enable: true # 牌 A：5cm 滚动 Log-Odds + 滞回双阈值 + 射线末端缩进，过滤单帧噪点与边界闪烁
+    obstacle_filter_static_wall_mask_enable: true # 牌 B：定位可信时屏蔽先验 PGM 静态墙 ±6cm 误差带内的在线标障
+    obstacle_filter_dimension: 12.0 # 与局部窗口一致(m)
+    obstacle_filter_resolution: 0.05 # 5cm 栅格，与 Nav2 局部代价地图对齐
+    obstacle_filter_log_odds_hit: 1.2 # 单帧每格最多加一次，2 帧累积 2.4 >= 2.0 确认为障碍
+    obstacle_filter_log_odds_miss: 0.85 # 射线穿透每帧减一次，动态障碍离开后 4-6 帧清零
+    obstacle_filter_log_odds_min: -2.5
+    obstacle_filter_log_odds_max: 4.0
+    obstacle_filter_log_odds_occ_threshold: 2.0 # 滞回上升阈值(2帧确认，滤除单帧飞点)
+    obstacle_filter_log_odds_free_threshold: -0.8 # 滞回下降阈值(抑制擦边闪烁)
+    obstacle_filter_raytrace_max_range: 5.5
+    obstacle_filter_raytrace_endpoint_margin: 0.12 # 清障射线在回波端点前 12cm 提前刹车，避免擦掉真墙
+    obstacle_filter_protect_hit_neighbors: true # 保护同帧命中格的 4 邻域免被擦边射线误清
+    obstacle_filter_static_wall_band_m: 0.06 # 先验 PGM 静态墙误差带半径(m)
+    obstacle_filter_static_map_occupied_threshold: 65
+    obstacle_filter_require_gicp_fine: true # 仅当 small_gicp 状态为 FINE(1) 且未超时时启用牌 B
+    obstacle_filter_gicp_state_timeout_sec: 3.0
 
 small_gicp_relocalization:
   ros__parameters:
@@ -405,7 +472,7 @@ local_costmap:
 
       rolling_window: true
 
-      resolution: 0.05
+      resolution: 0.025
 
       robot_radius: 0.36 # 新车实测车体半径 356mm + 4mm 裕量（各控制器 profile 统一继承）
 

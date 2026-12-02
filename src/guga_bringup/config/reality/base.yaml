@@ -32,6 +32,13 @@ point_lio:
       scan_line: 4
       timestamp_unit: 3 # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
       blind: 0.5
+      # 可选：在云台系用 3D 自滤包围盒替换 0.5 m 球形盲区（先在 RViz 对照 groundgrid/self_filter_box
+      # 调准 center/size 确认滤干净车体后，再把此处 enable 改 true 并将上方 blind 降到 0.10）
+      self_filter_box:
+        enable: false
+        frame: "gimbal_yaw_odom"
+        center: [0.0, 0.0, 0.10]
+        size: [0.56, 0.56, 0.42]
 
     mapping:
       lidar_time_inte: 0.02 # = 1 / lidar frame rate（驱动 publish_freq=50 Hz）
@@ -182,6 +189,65 @@ terrain_analysis:
     groundFloorZ: -0.2 # 地面候选的绝对高度地板(odom z)：低于此值的点不参与地面估计，也是该阶段唯一的候选筛选。须贴近实际地面z：odom原点与base_footprint重合（实测 odom→base_footprint 为单位变换），平地地面z≈0，故取地面下方约0.2m。注意 lidar_z 是雷达高度(平地+0.227)，不是本值的基准；下坡时地面会低于该地板而被排除，坡面需重设
     maxRelZ: 0.2
     disRatioZ: 0.0 # Z 值的最大最小范围由这两个值决定，但是并不等于这两个值，是有一个比例关系的，距离机器人越远，限定范围就越大，这其中考虑了坡度
+
+groundgrid:
+  ros__parameters:
+    scan_topic: "livox/lidar/pointcloud" # 直接订阅 livox_ros_driver2 (xfer_format=4) 原始未降采样 PointCloud2
+    odom_frame: "odom"
+    base_frame: "base_footprint" # 从 TF odom->base_footprint 锚定真实车底地面高度
+    dimension: 12.0 # 局部滚动高程图边长(m)，实际自动取奇数格(81x81)
+    resolution: 0.15 # 高程网格分辨率(m)
+    accumulate_frames: 5 # 50 Hz Mid-360 地面高程估计滑窗帧数(100 ms 完整花瓣覆盖，约 20000 点)
+    obstacle_frames: 3 # 障碍分割输出帧数(60 ms，抑制动态敌车拖影)
+    point_stride: 1
+    self_filter_radius: 0.10 # 仅保留雷达镜头光学死区，车体/云台改由下方云台系 3D 包围盒精确剔除
+    self_filter_box_enable: true
+    self_filter_frame: "gimbal_yaw_odom" # 原点在云台转轴中心，与 front_mid360 为固定静态 TF
+    self_filter_box_center: [0.0, 0.0, 0.10] # 云台系下包围盒中心 [cx, cy, cz](m)，可随时改或用 ros2 param set 实时挪动
+    self_filter_box_size: [0.56, 0.56, 0.42] # 云台系下包围盒长宽高 [lx, ly, lz](m)，z∈[-0.11,+0.31] 不裁地面
+    lidar_height_above_ground: 0.178 # TF 查不到 base_frame 时的回退高度(body_to_base_t.z)
+    min_relative_z: -1.5 # 相对雷达接收带下沿(m)
+    max_relative_z: 2.5 # 相对雷达接收带上沿(m)
+    distance_ratio_z: 0.3 # 接收带随水平距离放宽比例，覆盖上下坡
+    min_distance: 0.15 # 无遮挡半区释放到 15 cm 近距地面感知
+    patch_size_change_distance: 3.5 # 距车该距离内用 3x3 patch，之外用 5x5 patch
+    vertical_point_ang_dist: 0.0034906585 # 0.2 deg 参考角分辨率
+    expected_points_scale: 0.20 # 适配实车 5 帧原始 Mid-360 约 20000 点密度
+    point_count_cell_variance_threshold: 6
+    distance_factor: 0.0001
+    minimum_distance_factor: 0.0012 # 对应地面局部标准差上限 ~3.5 cm，兼顾 15-20° 斜坡与矮墙
+    ground_patch_detection_minimum_point_count_threshold: 0.25
+    occupied_cells_point_count_factor: 18.0
+    occupied_cells_decrease_factor: 5.0
+    outlier_tolerance: 0.1
+    min_outlier_detection_ground_confidence: 1.25
+    min_point_height_threshold: 0.10 # 低方差地面格宽松高度容差(m)
+    min_point_height_obstacle_threshold: 0.05 # 高方差障碍格收紧高度容差(m)
+    ceiling_clearance: 0.20 # Nav2 terrain_map 距局部地面净空上界(m)：过洞净高约 25-26cm，与 terrain_analysis.ceilingClearance(0.20)对齐，避免把洞顶标为障碍；支持 ros2 param set 热调
+    vis_max_obstacle_height: 2.5 # RViz segmented_cloud 显示完整墙体高度
+    tf_wait_timeout_sec: 0.5 # 等待 LIO TF 追上扫描时间戳的最大时长(s)，避免小陀螺旋转拖影
+    scan_qos_best_effort: false # livox_ros_driver2 原始 PointCloud2 为 RELIABLE
+    consider_drop: false
+    map_frame: "map"
+    static_map_topic: "map"
+    gicp_state_topic: "gicp_state"
+    obstacle_filter_log_odds_enable: true # 牌 A：5cm 滚动 Log-Odds + 滞回双阈值 + 射线末端缩进，过滤单帧噪点与边界闪烁
+    obstacle_filter_static_wall_mask_enable: true # 牌 B：定位可信时屏蔽先验 PGM 静态墙 ±6cm 误差带内的在线标障
+    obstacle_filter_dimension: 12.0 # 与局部窗口一致(m)
+    obstacle_filter_resolution: 0.05 # 5cm 栅格，与 Nav2 局部代价地图对齐
+    obstacle_filter_log_odds_hit: 1.2 # 单帧每格最多加一次，2 帧累积 2.4 >= 2.0 确认为障碍
+    obstacle_filter_log_odds_miss: 0.85 # 射线穿透每帧减一次，动态障碍离开后 4-6 帧清零
+    obstacle_filter_log_odds_min: -2.5
+    obstacle_filter_log_odds_max: 4.0
+    obstacle_filter_log_odds_occ_threshold: 2.0 # 滞回上升阈值(2帧确认，滤除单帧飞点)
+    obstacle_filter_log_odds_free_threshold: -0.8 # 滞回下降阈值(抑制擦边闪烁)
+    obstacle_filter_raytrace_max_range: 5.5
+    obstacle_filter_raytrace_endpoint_margin: 0.12 # 清障射线在回波端点前 12cm 提前刹车，避免擦掉真墙
+    obstacle_filter_protect_hit_neighbors: true # 保护同帧命中格的 4 邻域免被擦边射线误清
+    obstacle_filter_static_wall_band_m: 0.06 # 先验 PGM 静态墙误差带半径(m)
+    obstacle_filter_static_map_occupied_threshold: 65
+    obstacle_filter_require_gicp_fine: true # 仅当 small_gicp 状态为 FINE(1) 且未超时时启用牌 B
+    obstacle_filter_gicp_state_timeout_sec: 3.0
 
 small_gicp_relocalization:
   ros__parameters:
