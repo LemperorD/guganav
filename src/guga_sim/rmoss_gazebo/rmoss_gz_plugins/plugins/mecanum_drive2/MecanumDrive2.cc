@@ -129,8 +129,8 @@ void MecanumDrive2::Configure(const Entity &_entity,
     this->dataPtr->odomPub = this->dataPtr->node.Advertise<msgs::Odometry>(odomTopic);
     this->dataPtr->odomFrameId=this->dataPtr->model.Name(_ecm) + "/odom" ;
     this->dataPtr->odomChildFrameId = this->dataPtr->model.Name(_ecm) + "/" + ignition::common::replaceAll(this->dataPtr->chassisLinkName, "::", "/");
-    //init PID
-    this->dataPtr->xPid.Init(100, 0, 0, 0, 0, 100, -100, 0);
+    //init PID (align x/y axes symmetrically for isotropic omni/spin dynamics and uphill torque)
+    this->dataPtr->xPid.Init(500, 0, 0, 0, 0, 200, -200, 0);
     this->dataPtr->yPid.Init(500, 0, 0, 0, 0, 200, -200, 0);
     this->dataPtr->wPid.Init(200, 0, 0, 0, 0, 100, -100, 0);
 }
