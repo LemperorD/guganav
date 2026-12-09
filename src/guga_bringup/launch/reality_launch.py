@@ -209,7 +209,7 @@ def generate_launch_description():
 
     declare_use_semantic_map_cmd = DeclareLaunchArgument(
         "use_semantic_map",
-        default_value="False",
+        default_value="True",
         description="是否启动语义地图节点；没有对应语义文件时自动跳过",
     )
 

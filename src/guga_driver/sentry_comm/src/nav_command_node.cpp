@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -32,6 +33,11 @@ namespace sentry_comm {
         "pitch_mode_topic", "/decision/pitch_mode");
     const std::string tunnel_mode_topic = declare_parameter<std::string>(
         "tunnel_mode_topic", "/semantic_map/tunnelmode");
+    const std::string near_tunnel_topic = declare_parameter<std::string>(
+        "near_tunnel_topic", "/semantic_map/near_tunnel");
+    tunnel_roll_threshold_rad_ =
+        declare_parameter<double>("tunnel_roll_threshold_deg", -80.0)
+        * 3.14159265358979323846 / 180.0;
 
     if (!std::isfinite(command_timeout_sec_) || command_timeout_sec_ <= 0.0) {
       throw std::invalid_argument("command_timeout_sec 必须为有限正值");
@@ -41,6 +47,13 @@ namespace sentry_comm {
     config.shm_name = shm_name_;
     config.write_rate_hz = write_rate_hz_;
     writer_ = std::make_unique<NavCommandWriter>(config);
+
+    SnapshotReader::Config snapshot_config;
+    snapshot_config.shm_name = shm_name_;
+    snapshot_config.read_rate_hz = 100.0;
+    snapshot_reader_ = std::make_unique<SnapshotReader>(snapshot_config);
+    snapshot_reader_->start();
+
 
     cmd_vel_subscription_ = create_subscription<geometry_msgs::msg::Twist>(
         cmd_vel_topic, rclcpp::QoS(10),
@@ -56,6 +69,12 @@ namespace sentry_comm {
         tunnel_mode_topic, rclcpp::QoS(10),
         [this](const std_msgs::msg::UInt8::SharedPtr message) {
           onTunnelMode(message);
+        });
+    near_tunnel_subscription_ = create_subscription<std_msgs::msg::Bool>(
+        near_tunnel_topic, rclcpp::QoS(10),
+        [this](const std_msgs::msg::Bool::SharedPtr message) {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          near_tunnel_ = message->data;
         });
     odometry_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
         odometry_topic, rclcpp::QoS(10),
@@ -78,7 +97,18 @@ namespace sentry_comm {
   }
 
   NavCommandNode::~NavCommandNode() {
+    if (snapshot_reader_) {
+      snapshot_reader_->stop();
+    }
     if (writer_) {
+      // 退出前补一帧安全值：速度清零、不变形、底盘控制权交回上位机(2)。
+      // 否则服务端会把最后一帧（可能是 chassis_controllable=1）无限重发，
+      // 电控持续处于全电控，上位机再也开不动底盘。
+      s2c::serial_comm::NavWrite safe_write{};
+      safe_write.serial.deform_chassis.chassis_controllable = 2;
+      writer_->setCommand(safe_write);
+      // 写入线程 100 Hz，留 ~50 ms 让它至少发一次。
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
       writer_->stop();
     }
   }
@@ -128,6 +158,24 @@ namespace sentry_comm {
       // 决策树的过洞指令与语义节点的隧道状态取按位或：任一置位就变形。
       // 这样决策树保留人工/规则兜底，机器人看到隧道也能自己趴下。
       write.serial.deform_chassis.deform_control = tunnel_mode_;
+
+      // 底盘控制权与 deform 相互独立：
+      //   接近隧道 且 roll 还没倒下（> 阈值）→ 变形未完成，交给电控(1)；
+      //   roll 已倒下（<= 阈值）→ 变形完成，交回上位机(2)，否则进洞后
+      //   roll 一直保持 -80°，底盘会永久动不了。
+      std::uint8_t chassis_controllable = 2;
+      if (near_tunnel_ && snapshot_reader_) {
+        s2c::serial_comm::AllInfo snapshot{};
+        if (snapshot_reader_->latestSnapshot(snapshot)) {
+          const bool deform_done =
+              static_cast<double>(snapshot.mcu_data.roll_position)
+              <= tunnel_roll_threshold_rad_;
+          if (!deform_done) {
+            chassis_controllable = 1;
+          }
+        }
+      }
+      write.serial.deform_chassis.chassis_controllable = chassis_controllable;
 
       const auto now = std::chrono::steady_clock::now();
       const bool is_fresh = has_command_

@@ -28,7 +28,7 @@
         "/opt/ros/humble/lib/python3.10/site-packages",
         "/opt/ros/humble/local/lib/python3.10/dist-packages"
     ],
-    "cmake.sourceDirectory": "/home/sentry-nav/guganav/src/guga_bringup",
+    "cmake.sourceDirectory": "/home/rm1/guganav/src/guga_bringup",
 
     // 保存时用 clang-format 格式化 C/C++，样式读取仓库根目录 .clang-format
     // （BasedOnStyle: Google）。

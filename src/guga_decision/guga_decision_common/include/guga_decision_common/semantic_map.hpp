@@ -7,7 +7,10 @@
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
 #include <nav_msgs/msg/path.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/u_int8.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
@@ -55,9 +58,17 @@ namespace guga_decision_common {
     // 发布一条贴地薄片，用于在 RViz 里核对位置。
     void publishMarkers();
     void publishTunnelmode();
+    // 基于机器人当前位置（TF map->base）判断是否非常接近隧道；与路径无关。
+    void publishNearTunnel();
     // 缓存全局路径，供定时器里的前瞻使用。
     void onPlan(const nav_msgs::msg::Path::SharedPtr msg);
     uint8_t tunnelmode_{0};
+    double near_distance_{1.0};               // 距隧道边界多近算“接近”，米
+    std::string map_frame_{"map"};
+    std::string base_frame_{"base_footprint"};
+    std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
+    std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+    rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr near_pub_;
     double lookahead_{5.0};
     SemanticRegion region_;
     std::vector<Waypoint2D> path_;

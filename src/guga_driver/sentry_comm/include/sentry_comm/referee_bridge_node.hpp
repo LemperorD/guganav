@@ -8,6 +8,9 @@
 #include <guga_interfaces/msg/rfid_status.hpp>
 #include <guga_interfaces/msg/robot_status.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
+#include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/float32.hpp>
+#include <std_msgs/msg/u_int8.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -32,6 +35,14 @@ namespace sentry_comm {
         rfid_status_publisher_;
     rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr
         joint_state_publisher_;
+    rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr
+        near_tunnel_subscription_;
+    rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr
+        roll_position_publisher_;
+    rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr
+        chassis_controllable_publisher_;
+    rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr
+        gimbal_controllable_publisher_;
     rclcpp::TimerBase::SharedPtr publish_timer_;
 
     double stale_timeout_sec_{};
@@ -39,6 +50,8 @@ namespace sentry_comm {
     bool has_previous_hp_{};
     bool publish_joint_state_{};
     bool invert_joint_angle_{};
+    bool near_tunnel_{false};
+    double tunnel_roll_threshold_rad_{-70.0 * 3.14159265358979323846 / 180.0};
     std::string joint_name_;
   };
 

@@ -4,6 +4,9 @@
 #include <optional>
 #include <vector>
 
+#include <tf2/exceptions.h>
+#include <tf2/time.h>
+
 namespace guga_decision_common {
   namespace {
     // 贴地薄片的厚度，米。只为了让它在 RViz 里有个面，不表示隧道高度。
@@ -24,6 +27,13 @@ namespace guga_decision_common {
 
     // 保持默认 QoS（Volatile，depth 10）：只发当前值，不补历史。
     tunnelmode_pub_ = create_publisher<std_msgs::msg::UInt8>("~/tunnelmode", 10);
+    near_pub_ = create_publisher<std_msgs::msg::Bool>("~/near_tunnel", 10);
+    near_distance_ = declare_parameter<double>("near_distance", 0.5);
+    map_frame_ = declare_parameter<std::string>("map_frame", "map");
+    base_frame_ = declare_parameter<std::string>("base_frame",
+                                                 "base_footprint");
+    tf_buffer_ = std::make_shared<tf2_ros::Buffer>(get_clock());
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
     lookahead_ = declare_parameter<double>("lookahead", 5.0);
     const auto plan_topic = declare_parameter<std::string>("plan_topic",
@@ -38,8 +48,11 @@ namespace guga_decision_common {
                 "隧道 (%.2f,%.2f)->(%.2f,%.2f)，半宽 %.2f,提前量 %.2f",
                 region_.p0.first, region_.p0.second, region_.p1.first,
                 region_.p1.second, region_.half_width, region_.approach_margin);
-    timer_ = this->create_wall_timer(std::chrono::milliseconds(500),
-                                     [this]() { publishTunnelmode(); });
+    timer_ = this->create_wall_timer(
+        std::chrono::milliseconds(500), [this]() {
+          publishTunnelmode();
+          publishNearTunnel();
+        });
     publishMarkers();
   }
 
@@ -85,10 +98,33 @@ namespace guga_decision_common {
     }
   }
 
+  void SemanticMap::publishNearTunnel() {
+    // 只看机器人当前位姿到隧道区域的距离，与规划路径无关：
+    // 距离 <= near_distance 视为“非常接近”，此时把底盘交给电控（下游据此
+    // 结合 roll 倒下的状态决定 chassis_controllable=1）。
+    bool near = false;
+    if (tf_buffer_) {
+      try {
+        const geometry_msgs::msg::TransformStamped tf = tf_buffer_->lookupTransform(
+            map_frame_, base_frame_, tf2::TimePointZero,
+            tf2::durationFromSec(0.05));
+        const double x = tf.transform.translation.x;
+        const double y = tf.transform.translation.y;
+        near = geometry::regionDistance(region_, x, y) <= near_distance_;
+      } catch (const tf2::TransformException&) {
+        // 没有 map->base 定位时不主动接管底盘，保持上位机控制。
+        near = false;
+      }
+    }
+    std_msgs::msg::Bool msg;
+    msg.data = near;
+    near_pub_->publish(msg);
+  }
+
   void SemanticMap::publishTunnelmode() {
-    // 走在路径上、前方 lookahead_ 米内会碰隧道就发 1。路径为空时发 0，
+    // 走在路径上、前方 lookahead_ 米内会碰隧道就发 1。路径为空时发 2，
     // 下游据此保持直立，不会因为没收到规划就提前趴下。
-    tunnelmode_ = next_morph_trigger(path_, lookahead_).has_value() ? 1 : 0;
+    tunnelmode_ = next_morph_trigger(path_, lookahead_).has_value() ? 1 : 2;
     std_msgs::msg::UInt8 msg;
     msg.data = tunnelmode_;
     tunnelmode_pub_->publish(msg);
