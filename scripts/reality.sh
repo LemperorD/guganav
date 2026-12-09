@@ -287,6 +287,7 @@ require_workspace_setup
 install_reality_cleanup_traps
 set +e
 ros2 launch guga_bringup reality_launch.py \
+  terrain_backend:=groundgrid \
   world:="$world" \
   slam:="$slam" \
   "${launch_args[@]}"

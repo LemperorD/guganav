@@ -159,12 +159,13 @@ namespace sentry_comm {
       // 这样决策树保留人工/规则兜底，机器人看到隧道也能自己趴下。
       write.serial.deform_chassis.deform_control = tunnel_mode_;
 
-      // 底盘控制权与 deform 相互独立：
-      //   接近隧道 且 roll 还没倒下（> 阈值）→ 变形未完成，交给电控(1)；
-      //   roll 已倒下（<= 阈值）→ 变形完成，交回上位机(2)，否则进洞后
-      //   roll 一直保持 -80°，底盘会永久动不了。
+      // 底盘控制权：
+      //   只有 tunnel_mode == 1（语义确认在隧道范围）且接近隧道、roll 还没
+      //   倒下（> 阈值）时，才交给电控(1)；其余情况一律交回上位机(2)。
+      //   约束：chassis_controllable == 1 时 tunnel_mode 必然为 1，也与
+      //   deform_control == 1 同时成立，不会出现“电控接管底盘却没变形”。
       std::uint8_t chassis_controllable = 2;
-      if (near_tunnel_ && snapshot_reader_) {
+      if (tunnel_mode_ != 0 && near_tunnel_ && snapshot_reader_) {
         s2c::serial_comm::AllInfo snapshot{};
         if (snapshot_reader_->latestSnapshot(snapshot)) {
           const bool deform_done =
