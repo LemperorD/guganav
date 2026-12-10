@@ -49,3 +49,19 @@ auto status = navigator.update(arrived);
 
 `update(true)` 会弹出当前点并发送下一个点。最后一个点到达后，
 `WaypointNavigator` 自动清空内部数组并返回 `SUCCEEDED`。
+
+## 语义地图与底盘控制权
+
+`semantic_map_node` 同时发布：
+
+- `/semantic_map/tunnelmode`：路径前方 5 m 内是否经过隧道。
+- `/semantic_map/near_tunnel`：当前位姿是否已进入隧道边界外 `near_distance` 范围。
+- `/semantic_map/chassis_controllable`：最终底盘控制权，`1=交给电控`、
+  `2=交回上位机`。
+
+底盘控制权只在语义节点判定：接近隧道且 roll 尚未达到
+`tunnel_roll_threshold_deg`（默认 `-80°`）时输出 `1`；变形完成后、roll
+反馈无效或超时、TF 不可用时均输出 `2`。`sentry_comm` 只负责发布原始
+`/serial/roll_position`，`nav_command_node` 只把最终结果写入共享内存。
+`near_distance`、`tunnel_roll_threshold_deg`、`roll_timeout_sec` 均在语义地图
+yaml 中按场地调整。

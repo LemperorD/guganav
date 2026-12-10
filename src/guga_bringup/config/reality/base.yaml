@@ -142,6 +142,9 @@ sentry_comm_nav_command:
     shm_name: "/s2c_serial_comm"
     write_rate_hz: 100.0
     command_timeout_sec: 0.5
+    # semantic_map_node 发布的最终控制权超时后回到上位机控制
+    chassis_controllable_topic: "/semantic_map/chassis_controllable"
+    chassis_controllable_timeout_sec: 0.5
     # 平移速度下发缩放：电控按 br_protocol 约定接收放大后的值(旧 serial_driver 为 40)
     vel_trans_scale: 1024.0
     vel_yaw_scale: 256.0

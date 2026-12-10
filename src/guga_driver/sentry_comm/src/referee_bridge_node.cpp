@@ -1,4 +1,5 @@
 #include "sentry_comm/referee_bridge_node.hpp"
+#include "sentry_comm/protocol_compat.hpp"
 
 #include "referee_mapping.hpp"
 
@@ -29,17 +30,9 @@ namespace sentry_comm {
         "joint_state_topic", "/serial/gimbal_joint_state");
     const std::string roll_position_topic = declare_parameter<std::string>(
         "roll_position_topic", "/serial/roll_position");
-    const std::string chassis_controllable_topic =
-        declare_parameter<std::string>("chassis_controllable_topic",
-                                       "/serial/chassis_controllable");
     const std::string gimbal_controllable_topic =
         declare_parameter<std::string>("gimbal_controllable_topic",
                                        "/serial/gimbal_controllable");
-    const std::string near_tunnel_topic = declare_parameter<std::string>(
-        "near_tunnel_topic", "/semantic_map/near_tunnel");
-    tunnel_roll_threshold_rad_ =
-        declare_parameter<double>("tunnel_roll_threshold_deg", -75.0)
-        * 3.14159265358979323846 / 180.0;
     publish_joint_state_ = declare_parameter<bool>("publish_joint_state", true);
     joint_name_ = declare_parameter<std::string>("joint_name",
                                                  "gimbal_yaw_odom_joint");
@@ -69,15 +62,8 @@ namespace sentry_comm {
         joint_state_topic, 10);
     roll_position_publisher_ = create_publisher<std_msgs::msg::Float32>(
         roll_position_topic, 10);
-    chassis_controllable_publisher_ = create_publisher<std_msgs::msg::UInt8>(
-        chassis_controllable_topic, 10);
     gimbal_controllable_publisher_ = create_publisher<std_msgs::msg::UInt8>(
         gimbal_controllable_topic, 10);
-    near_tunnel_subscription_ = create_subscription<std_msgs::msg::Bool>(
-        near_tunnel_topic, 10,
-        [this](const std_msgs::msg::Bool::SharedPtr msg) {
-          near_tunnel_ = msg->data;
-        });
 
     const auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(1.0 / publish_rate_hz));
@@ -113,22 +99,9 @@ namespace sentry_comm {
       roll_msg.data = info.mcu_data.roll_position;
       roll_position_publisher_->publish(roll_msg);
     }
-    {
-      // 与串口服务端同一套判定：过洞模式(deform_control==1) 且 roll 已倒下
-      // (roll_position <= 阈值) 时是 1（全电控），否则 2（上位机）。
-      std::uint8_t controllable = 2;
-      if (near_tunnel_
-          && static_cast<double>(info.mcu_data.roll_position)
-                 >= tunnel_roll_threshold_rad_) {
-        controllable = 1;
-      }
-      std_msgs::msg::UInt8 controllable_msg;
-      controllable_msg.data = controllable;
-      chassis_controllable_publisher_->publish(controllable_msg);
-    }
-    {
+    if (const auto controllable = gimbalControllable(info.mcu_data)) {
       std_msgs::msg::UInt8 gimbal_msg;
-      gimbal_msg.data = info.mcu_data.gimbal_controllable;
+      gimbal_msg.data = *controllable;
       gimbal_controllable_publisher_->publish(gimbal_msg);
     }
     if (publish_joint_state_) {

@@ -6,3 +6,6 @@ p0: [2.45, 0.22]        # 隧道口一端
 p1: [1.95, 0.22]        # 另一端
 half_width: 0.4         # 横向半宽（未验证，按实测场地调）
 approach_margin: 2.0    # 进入隧道前多少米开始准备
+near_distance: 0.5      # 距隧道边界多少米内锁底盘并交给电控
+tunnel_roll_threshold_deg: -80.0  # roll 小于该角度视为变形完成，交回上位机
+roll_timeout_sec: 0.5   # roll 反馈超时后不再锁底盘

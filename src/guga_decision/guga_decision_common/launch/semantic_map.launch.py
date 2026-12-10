@@ -25,7 +25,10 @@ def _fail(message: str) -> None:
 def _require_number(value, name: str, path: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         _fail(f"{path} 的 {name} 必须是数字，实际是 {value!r}")
-    return float(value)
+    number = float(value)
+    if not math.isfinite(number):
+        _fail(f"{path} 的 {name} 必须是有限数字，实际是 {value!r}")
+    return number
 
 
 def _require_point(value, name: str, path: str):
@@ -59,6 +62,13 @@ def load_tunnel(path: str):
     half_width = _require_number(data.get("half_width"), "half_width", path)
     approach_margin = _require_number(
         data.get("approach_margin", 0.0), "approach_margin", path)
+    near_distance = _require_number(
+        data.get("near_distance", 0.5), "near_distance", path)
+    tunnel_roll_threshold_deg = _require_number(
+        data.get("tunnel_roll_threshold_deg", -80.0),
+        "tunnel_roll_threshold_deg", path)
+    roll_timeout_sec = _require_number(
+        data.get("roll_timeout_sec", 0.5), "roll_timeout_sec", path)
 
     if half_width <= 0.0:
         _fail(f"{path} 的 half_width 必须为正，实际是 {half_width}")
@@ -66,12 +76,23 @@ def load_tunnel(path: str):
         _fail(f"{path} 的 p0 与 p1 重合，隧道长度为零")
     if approach_margin < 0.0:
         _fail(f"{path} 的 approach_margin 不能为负，实际是 {approach_margin}")
+    if near_distance < 0.0:
+        _fail(f"{path} 的 near_distance 不能为负，实际是 {near_distance}")
+    if not -180.0 < tunnel_roll_threshold_deg < 0.0:
+        _fail(
+            f"{path} 的 tunnel_roll_threshold_deg 必须在 (-180, 0) 内，"
+            f"实际是 {tunnel_roll_threshold_deg}")
+    if roll_timeout_sec <= 0.0:
+        _fail(f"{path} 的 roll_timeout_sec 必须为正，实际是 {roll_timeout_sec}")
 
     return {
         "p0": p0,
         "p1": p1,
         "half_width": half_width,
         "approach_margin": approach_margin,
+        "near_distance": near_distance,
+        "tunnel_roll_threshold_deg": tunnel_roll_threshold_deg,
+        "roll_timeout_sec": roll_timeout_sec,
     }
 
 

@@ -1,5 +1,6 @@
 #include "guga_decision_common/semantic_map.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -26,12 +27,26 @@ namespace guga_decision_common {
         "~/semantic_map", rclcpp::QoS(1).transient_local());
 
     // 保持默认 QoS（Volatile，depth 10）：只发当前值，不补历史。
-    tunnelmode_pub_ = create_publisher<std_msgs::msg::UInt8>("~/tunnelmode", 10);
+    tunnelmode_pub_ = create_publisher<std_msgs::msg::UInt8>("~/tunnelmode",
+                                                             10);
     near_pub_ = create_publisher<std_msgs::msg::Bool>("~/near_tunnel", 10);
+    chassis_pub_ = create_publisher<std_msgs::msg::UInt8>(
+        "~/chassis_controllable", 10);
     near_distance_ = declare_parameter<double>("near_distance", 0.5);
+    folded_roll_threshold_rad_ = declare_parameter<double>(
+                                     "tunnel_roll_threshold_deg", -80.0)
+                                 * 3.14159265358979323846 / 180.0;
+    roll_timeout_sec_ = declare_parameter<double>("roll_timeout_sec", 0.5);
     map_frame_ = declare_parameter<std::string>("map_frame", "map");
     base_frame_ = declare_parameter<std::string>("base_frame",
                                                  "base_footprint");
+    const auto roll_topic = declare_parameter<std::string>(
+        "roll_position_topic", "/serial/roll_position");
+    roll_sub_ = create_subscription<std_msgs::msg::Float32>(
+        roll_topic, rclcpp::QoS(10),
+        [this](const std_msgs::msg::Float32::SharedPtr msg) {
+          onRollPosition(msg);
+        });
     tf_buffer_ = std::make_shared<tf2_ros::Buffer>(get_clock());
     tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
@@ -48,11 +63,10 @@ namespace guga_decision_common {
                 "隧道 (%.2f,%.2f)->(%.2f,%.2f)，半宽 %.2f,提前量 %.2f",
                 region_.p0.first, region_.p0.second, region_.p1.first,
                 region_.p1.second, region_.half_width, region_.approach_margin);
-    timer_ = this->create_wall_timer(
-        std::chrono::milliseconds(500), [this]() {
-          publishTunnelmode();
-          publishNearTunnel();
-        });
+    timer_ = this->create_wall_timer(std::chrono::milliseconds(500),
+                                     [this]() { publishTunnelmode(); });
+    chassis_timer_ = this->create_wall_timer(
+        std::chrono::milliseconds(50), [this]() { publishChassisState(); });
     publishMarkers();
   }
 
@@ -98,16 +112,26 @@ namespace guga_decision_common {
     }
   }
 
-  void SemanticMap::publishNearTunnel() {
-    // 只看机器人当前位姿到隧道区域的距离，与规划路径无关：
-    // 距离 <= near_distance 视为“非常接近”，此时把底盘交给电控（下游据此
-    // 结合 roll 倒下的状态决定 chassis_controllable=1）。
+  void SemanticMap::onRollPosition(
+      const std_msgs::msg::Float32::SharedPtr msg) {
+    if (!std::isfinite(msg->data)) {
+      roll_position_.reset();
+      return;
+    }
+    roll_position_ = msg->data;
+    last_roll_time_ = std::chrono::steady_clock::now();
+  }
+
+  void SemanticMap::publishChassisState() {
+    // 底盘控制权只在这里判定。nav_command_node 只转发最终结果，
+    // referee_bridge_node 只负责发布原始 roll。
     bool near = false;
     if (tf_buffer_) {
       try {
-        const geometry_msgs::msg::TransformStamped tf = tf_buffer_->lookupTransform(
-            map_frame_, base_frame_, tf2::TimePointZero,
-            tf2::durationFromSec(0.05));
+        const geometry_msgs::msg::TransformStamped tf =
+            tf_buffer_->lookupTransform(map_frame_, base_frame_,
+                                        tf2::TimePointZero,
+                                        tf2::durationFromSec(0.05));
         const double x = tf.transform.translation.x;
         const double y = tf.transform.translation.y;
         near = geometry::regionDistance(region_, x, y) <= near_distance_;
@@ -116,9 +140,18 @@ namespace guga_decision_common {
         near = false;
       }
     }
+
+    const std::uint8_t controllable = geometry::chassisControllable(
+        near, tunnelmode_, roll_position_.value_or(0.0),
+        folded_roll_threshold_rad_);
+
     std_msgs::msg::Bool msg;
     msg.data = near;
     near_pub_->publish(msg);
+
+    std_msgs::msg::UInt8 controllable_msg;
+    controllable_msg.data = controllable;
+    chassis_pub_->publish(controllable_msg);
   }
 
   void SemanticMap::publishTunnelmode() {

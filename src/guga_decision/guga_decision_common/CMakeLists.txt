@@ -100,6 +100,13 @@ if(BUILD_TESTING)
   target_link_libraries(test_waypoint_navigator
     guga_decision_common
   )
+
+  ament_add_gtest(test_semantic_map
+    test/test_semantic_map.cpp
+  )
+  target_link_libraries(test_semantic_map
+    guga_decision_common
+  )
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)

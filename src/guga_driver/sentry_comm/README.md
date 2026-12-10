@@ -95,6 +95,7 @@ writer.update([](s2c::serial_comm::NavWrite& write) {
 | `cmd_vel` 的 `angular.z` | `displacement_target_velocity_yaw` | 弧度每秒 |
 | `/decision/pitch_mode` | `deform_control` | 位，决策树的兜底指令 |
 | `/semantic_map/tunnelmode` | `deform_control` | 位，语义节点给出的隧道状态；与上一行按位或 |
+| `/semantic_map/chassis_controllable` | `chassis_controllable` | `1=电控控制`、`2=上位机控制` |
 | `odometry` 的位姿 | `nav_to_vision.current_position` 与 `orientation_quaternion` | 米、四元数 |
 | `odometry` 的速度 | `nav_to_vision.current_velocity` | 米每秒，按姿态转到 odom 系 |
 
@@ -102,11 +103,19 @@ writer.update([](s2c::serial_comm::NavWrite& write) {
 
 `deform_control` 取 `/decision/pitch_mode` 与 `/semantic_map/tunnelmode` 的按位或：决策树保留人工或规则兜底，语义节点让机器人看到隧道就自己变形，两者互不覆盖。两个话题都可以用参数 `pitch_mode_topic`、`tunnel_mode_topic` 改。`nav_to_vision` 的预测点与建议大 yaw 暂时保持 0，等视觉侧确认需要哪些字段再补。
 
+`chassis_controllable` 的判定已集中到 `semantic_map_node`，`nav_command_node`
+只转发最终结果，不再读取共享内存里的 roll 重算。超过
+`chassis_controllable_timeout_sec`（默认 0.5 秒）没有收到新结果，或语义节点
+未启动时，底盘控制权回到上位机 `2`，避免最后一帧 `1` 被无限重发。
+当前 `Sentry2Communicator` 若尚未提供 `DeformChassisData::chassis_controllable`
+或 `ReceivePacket::gimbal_controllable`，节点仍可构建，ROS 话题继续发布，但共享
+内存中对应的可选字段不会写入；启用实车接管前需同步升级串口 IPC 协议。
+
 ```bash
 ros2 launch sentry_comm nav_command.launch.py
 ```
 
-参数：`shm_name`（默认 `/s2c_serial_comm`）、`write_rate_hz`（100）、`command_timeout_sec`（0.5）、`cmd_vel_topic`（`cmd_vel`）、`odometry_topic`（`odometry`）、`pitch_mode_topic`（`/decision/pitch_mode`）、`vel_trans_scale`（40.0，平移速度下发缩放，与旧 `serial_driver` 一致）、`vel_yaw_scale`（1.0，yaw 下发缩放）。
+参数：`shm_name`（默认 `/s2c_serial_comm`）、`write_rate_hz`（100）、`command_timeout_sec`（0.5）、`chassis_controllable_timeout_sec`（0.5）、`cmd_vel_topic`（`cmd_vel`）、`odometry_topic`（`odometry`）、`pitch_mode_topic`（`/decision/pitch_mode`）、`tunnel_mode_topic`（`/semantic_map/tunnelmode`）、`chassis_controllable_topic`（`/semantic_map/chassis_controllable`）、`vel_trans_scale`（40.0，平移速度下发缩放，与旧 `serial_driver` 一致）、`vel_yaw_scale`（1.0，yaw 下发缩放）。
 
 旧 `serial_driver` 还负责把 `/referee/*`、`/serial/Yaw` 等接收数据发布成 ROS 话题。切到新链路时要停掉旧驱动，接收侧需要另行迁移，否则决策层拿不到裁判数据。
 
@@ -120,6 +129,8 @@ ros2 launch sentry_comm nav_command.launch.py
 | `/referee/game_status` | 0x0001 | 比赛阶段、阶段剩余时间 |
 | `/referee/rfid_status` | 0x0209 | 24 个增益点位 |
 | `/serial/gimbal_joint_state` | `yaw_big_position` | 云台到底盘的单个转角 |
+| `/serial/roll_position` | `roll_position` | 变形 roll 角，供 `semantic_map_node` 判定控制权 |
+| `/serial/gimbal_controllable` | `gimbal_controllable` | 电控反馈的云台控制权原值 |
 
 ```bash
 ros2 launch sentry_comm referee_bridge.launch.py

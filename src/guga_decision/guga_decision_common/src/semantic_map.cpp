@@ -30,6 +30,18 @@ namespace guga_decision_common {
       return std::max(0.0, center - region.half_width);
     }
 
+    std::uint8_t chassisControllable(bool near_tunnel, uint8_t tunnel_mode,
+                                     double roll_position,
+                                     double folded_roll_threshold) {
+      // 交给电控的目的是让底盘完成变形；roll 已越过阈值说明变形完成，
+      // 此时必须交回上位机，否则机器人进洞后会一直无法导航。
+      if (near_tunnel && tunnel_mode == 1
+          && roll_position > folded_roll_threshold) {
+        return 1;
+      }
+      return 2;
+    }
+
   }  // namespace geometry
 
   std::optional<Trigger> SemanticMap::next_morph_trigger(
@@ -43,8 +55,8 @@ namespace guga_decision_common {
       const auto& from = path[i - 1];
       const auto& to = path[i];
       const double segment = std::hypot(to.x - from.x, to.y - from.y);
-      const int steps =
-          std::max(1, static_cast<int>(std::ceil(segment / SAMPLE_STEP)));
+      const int steps = std::max(
+          1, static_cast<int>(std::ceil(segment / SAMPLE_STEP)));
       for (int k = 0; k <= steps; ++k) {
         const double ratio = static_cast<double>(k) / steps;
         const double arc = travelled + segment * ratio;

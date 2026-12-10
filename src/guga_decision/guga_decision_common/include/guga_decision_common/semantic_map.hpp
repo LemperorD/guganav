@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <rclcpp/timer.hpp>
@@ -11,6 +12,7 @@
 #include <tf2_ros/transform_listener.h>
 #include <nav_msgs/msg/path.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/float32.hpp>
 #include <std_msgs/msg/u_int8.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
@@ -43,6 +45,12 @@ namespace guga_decision_common {
     // 到区域边界的距离，米。点在隧道内时为 0。
     double regionDistance(const SemanticRegion& region, double x, double y);
 
+    // 决定底盘控制权。接近隧道且变形尚未完成时交给电控(1)，其余情况
+    // 交回上位机(2)。roll 无效或过期时不允许锁住底盘。
+    std::uint8_t chassisControllable(bool near_tunnel, uint8_t tunnel_mode,
+                                     double roll_position,
+                                     double folded_roll_threshold);
+
   }  // namespace geometry
 
   class SemanticMap : public rclcpp::Node {
@@ -58,21 +66,29 @@ namespace guga_decision_common {
     // 发布一条贴地薄片，用于在 RViz 里核对位置。
     void publishMarkers();
     void publishTunnelmode();
-    // 基于机器人当前位置（TF map->base）判断是否非常接近隧道；与路径无关。
-    void publishNearTunnel();
+    // 基于当前位置、roll 反馈统一决定底盘控制权。
+    void publishChassisState();
     // 缓存全局路径，供定时器里的前瞻使用。
     void onPlan(const nav_msgs::msg::Path::SharedPtr msg);
+    void onRollPosition(const std_msgs::msg::Float32::SharedPtr msg);
     uint8_t tunnelmode_{0};
-    double near_distance_{1.0};               // 距隧道边界多近算“接近”，米
+    double near_distance_{1.0};  // 距隧道边界多近算“接近”，米
+    double folded_roll_threshold_rad_{-80.0 * 3.14159265358979323846 / 180.0};
+    double roll_timeout_sec_{0.5};
+    std::optional<double> roll_position_;
+    std::chrono::steady_clock::time_point last_roll_time_{};
     std::string map_frame_{"map"};
     std::string base_frame_{"base_footprint"};
     std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
     std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr near_pub_;
+    rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr chassis_pub_;
+    rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr roll_sub_;
     double lookahead_{5.0};
     SemanticRegion region_;
     std::vector<Waypoint2D> path_;
     rclcpp::TimerBase::SharedPtr timer_;
+    rclcpp::TimerBase::SharedPtr chassis_timer_;
     rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr plan_sub_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr
         marker_pub_;

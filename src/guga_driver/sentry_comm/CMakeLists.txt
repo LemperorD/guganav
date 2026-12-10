@@ -118,6 +118,9 @@ if(BUILD_TESTING)
     ${guga_interfaces_TARGETS}
     ${sensor_msgs_TARGETS}
   )
+
+  ament_add_gtest(protocol_compat_test test/protocol_compat_test.cpp)
+  target_link_libraries(protocol_compat_test ${PROJECT_NAME}_lib)
 endif()
 
 ament_package()

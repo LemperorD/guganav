@@ -1,4 +1,5 @@
 #include "sentry_comm/nav_command_node.hpp"
+#include "sentry_comm/protocol_compat.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -23,6 +24,8 @@ namespace sentry_comm {
     write_rate_hz_ = declare_parameter<double>("write_rate_hz", 100.0);
     command_timeout_sec_ = declare_parameter<double>("command_timeout_sec",
                                                      0.5);
+    chassis_controllable_timeout_sec_ = declare_parameter<double>(
+        "chassis_controllable_timeout_sec", 0.5);
     vel_trans_scale_ = declare_parameter<double>("vel_trans_scale", 40.0);
     vel_yaw_scale_ = declare_parameter<double>("vel_yaw_scale", 1.0);
     const std::string cmd_vel_topic = declare_parameter<std::string>(
@@ -33,27 +36,23 @@ namespace sentry_comm {
         "pitch_mode_topic", "/decision/pitch_mode");
     const std::string tunnel_mode_topic = declare_parameter<std::string>(
         "tunnel_mode_topic", "/semantic_map/tunnelmode");
-    const std::string near_tunnel_topic = declare_parameter<std::string>(
-        "near_tunnel_topic", "/semantic_map/near_tunnel");
-    tunnel_roll_threshold_rad_ =
-        declare_parameter<double>("tunnel_roll_threshold_deg", -80.0)
-        * 3.14159265358979323846 / 180.0;
+    const std::string chassis_controllable_topic =
+        declare_parameter<std::string>("chassis_controllable_topic",
+                                       "/semantic_map/chassis_controllable");
 
     if (!std::isfinite(command_timeout_sec_) || command_timeout_sec_ <= 0.0) {
       throw std::invalid_argument("command_timeout_sec 必须为有限正值");
+    }
+    if (!std::isfinite(chassis_controllable_timeout_sec_)
+        || chassis_controllable_timeout_sec_ <= 0.0) {
+      throw std::invalid_argument(
+          "chassis_controllable_timeout_sec 必须为有限正值");
     }
 
     NavCommandWriter::Config config;
     config.shm_name = shm_name_;
     config.write_rate_hz = write_rate_hz_;
     writer_ = std::make_unique<NavCommandWriter>(config);
-
-    SnapshotReader::Config snapshot_config;
-    snapshot_config.shm_name = shm_name_;
-    snapshot_config.read_rate_hz = 100.0;
-    snapshot_reader_ = std::make_unique<SnapshotReader>(snapshot_config);
-    snapshot_reader_->start();
-
 
     cmd_vel_subscription_ = create_subscription<geometry_msgs::msg::Twist>(
         cmd_vel_topic, rclcpp::QoS(10),
@@ -70,12 +69,12 @@ namespace sentry_comm {
         [this](const std_msgs::msg::UInt8::SharedPtr message) {
           onTunnelMode(message);
         });
-    near_tunnel_subscription_ = create_subscription<std_msgs::msg::Bool>(
-        near_tunnel_topic, rclcpp::QoS(10),
-        [this](const std_msgs::msg::Bool::SharedPtr message) {
-          std::lock_guard<std::mutex> lock(state_mutex_);
-          near_tunnel_ = message->data;
-        });
+    chassis_controllable_subscription_ =
+        create_subscription<std_msgs::msg::UInt8>(
+            chassis_controllable_topic, rclcpp::QoS(10),
+            [this](const std_msgs::msg::UInt8::SharedPtr message) {
+              onChassisControllable(message);
+            });
     odometry_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
         odometry_topic, rclcpp::QoS(10),
         [this](const nav_msgs::msg::Odometry::SharedPtr message) {
@@ -90,22 +89,20 @@ namespace sentry_comm {
 
     writer_->start();
 
-    RCLCPP_INFO(get_logger(), "写入共享内存 %s（%.0f Hz），订阅 %s、%s、%s、%s",
+    RCLCPP_INFO(get_logger(),
+                "写入共享内存 %s（%.0f Hz），订阅 %s、%s、%s、%s、%s",
                 shm_name_.c_str(), write_rate_hz_, cmd_vel_topic.c_str(),
                 odometry_topic.c_str(), pitch_mode_topic.c_str(),
-                tunnel_mode_topic.c_str());
+                tunnel_mode_topic.c_str(), chassis_controllable_topic.c_str());
   }
 
   NavCommandNode::~NavCommandNode() {
-    if (snapshot_reader_) {
-      snapshot_reader_->stop();
-    }
     if (writer_) {
       // 退出前补一帧安全值：速度清零、不变形、底盘控制权交回上位机(2)。
       // 否则服务端会把最后一帧（可能是 chassis_controllable=1）无限重发，
       // 电控持续处于全电控，上位机再也开不动底盘。
       s2c::serial_comm::NavWrite safe_write{};
-      safe_write.serial.deform_chassis.chassis_controllable = 2;
+      setChassisControllable(safe_write.serial.deform_chassis, 2);
       writer_->setCommand(safe_write);
       // 写入线程 100 Hz，留 ~50 ms 让它至少发一次。
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -135,6 +132,16 @@ namespace sentry_comm {
     tunnel_mode_ = message->data;
   }
 
+  void NavCommandNode::onChassisControllable(
+      const std_msgs::msg::UInt8::SharedPtr message) {
+    if (message->data != 1 && message->data != 2) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    chassis_controllable_ = message->data;
+    last_chassis_controllable_time_ = std::chrono::steady_clock::now();
+  }
+
   void NavCommandNode::onOdometry(
       const nav_msgs::msg::Odometry::SharedPtr message) {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -153,32 +160,21 @@ namespace sentry_comm {
 
   void NavCommandNode::assembleAndSubmit() {
     s2c::serial_comm::NavWrite write{};
+    const auto now = std::chrono::steady_clock::now();
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       // 决策树的过洞指令与语义节点的隧道状态取按位或：任一置位就变形。
       // 这样决策树保留人工/规则兜底，机器人看到隧道也能自己趴下。
       write.serial.deform_chassis.deform_control = tunnel_mode_;
 
-      // 底盘控制权：
-      //   只有 tunnel_mode == 1（语义确认在隧道范围）且接近隧道、roll 还没
-      //   倒下（> 阈值）时，才交给电控(1)；其余情况一律交回上位机(2)。
-      //   约束：chassis_controllable == 1 时 tunnel_mode 必然为 1，也与
-      //   deform_control == 1 同时成立，不会出现“电控接管底盘却没变形”。
-      std::uint8_t chassis_controllable = 2;
-      if (tunnel_mode_ != 0 && near_tunnel_ && snapshot_reader_) {
-        s2c::serial_comm::AllInfo snapshot{};
-        if (snapshot_reader_->latestSnapshot(snapshot)) {
-          const bool deform_done =
-              static_cast<double>(snapshot.mcu_data.roll_position)
-              <= tunnel_roll_threshold_rad_;
-          if (!deform_done) {
-            chassis_controllable = 1;
-          }
-        }
-      }
-      write.serial.deform_chassis.chassis_controllable = chassis_controllable;
+      // 控制权由 semantic_map_node 统一判定。消息缺失或过期时回到上位机，
+      // 避免语义节点异常退出后把最后一个“电控接管”状态永久重发给电控。
+      const bool controllable_fresh = now - last_chassis_controllable_time_
+                                      <= std::chrono::duration<double>(
+                                          chassis_controllable_timeout_sec_);
+      setChassisControllable(write.serial.deform_chassis,
+                             controllable_fresh ? chassis_controllable_ : 2);
 
-      const auto now = std::chrono::steady_clock::now();
       const bool is_fresh = has_command_
                             && now - last_command_time_
                                    <= std::chrono::duration<double>(
